@@ -248,25 +248,29 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   bodyGroup.add(crestCore);
 
   // === 3. SHARP SPIKED SHOULDER PAULDRONS ===
+  const pauldronScale = classId === 'greatsword' ? 1.4 : 1.0;
   const pauldronL = new THREE.Mesh(GEO.pauldronSpike, armorMat);
-  pauldronL.position.set(-11.5, 31.5, 0);
+  pauldronL.position.set(-11.5 * pauldronScale, 31.5, 0);
   pauldronL.rotation.z = 0.82;
+  pauldronL.scale.setScalar(pauldronScale);
   pauldronL.castShadow = true;
   addOutline(pauldronL, 1.14);
   bodyGroup.add(pauldronL);
 
   const pauldronR = new THREE.Mesh(GEO.pauldronSpike, armorMat);
-  pauldronR.position.set(11.5, 31.5, 0);
+  pauldronR.position.set(11.5 * pauldronScale, 31.5, 0);
   pauldronR.rotation.z = -0.82;
+  pauldronR.scale.setScalar(pauldronScale);
   pauldronR.castShadow = true;
   addOutline(pauldronR, 1.14);
   bodyGroup.add(pauldronR);
 
-  // === 4. FLOWING DYNAMIC CAPE ===
+  // === 4. FLOWING DYNAMIC CAPE & CLASS SCARF ===
+  const capeColor = classId === 'sword' ? 0xe0f2fe : cfg.cloakColor;
   const capeMat = new THREE.MeshStandardMaterial({
-    color: cfg.cloakColor,
+    color: capeColor,
     emissive: cfg.cloakColor,
-    emissiveIntensity: 0.12,
+    emissiveIntensity: 0.14,
     roughness: 0.65,
     side: THREE.DoubleSide,
   });
@@ -299,83 +303,108 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   armR.add(armRBracer);
   bodyGroup.add(armR);
 
-  // === 6. HEROIC HEAD & CLASS HEADGEAR ===
+  // === 6. HEROIC HEAD & UNIQUE WUXIA SILHOUETTE HEADGEAR ===
   const head = new THREE.Mesh(GEO.head, classId === 'assassin' ? darkUnderMat : skinMat);
   head.position.set(0, 38, 0);
   head.castShadow = true;
   bodyGroup.add(head);
 
-  if (classId === 'spear') {
-    const hat = new THREE.Mesh(
-      GEO.hatCone,
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.4 })
-    );
-    hat.position.set(0, 44.5, 0);
+  const redPlumeMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x991b1b,
+    emissiveIntensity: 0.35,
+    roughness: 0.55,
+  });
+
+  if (classId === 'sword') {
+    // Kiếm Khách: Nón lá trúc rộng vành + dải lụa trắng-xanh!
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd9b878, roughness: 0.72 });
+    const hat = new THREE.Mesh(GEO.hatCone, bambooMat);
+    hat.scale.set(1.16, 1.0, 1.16);
+    hat.position.set(0, 44.8, 0);
     hat.castShadow = true;
+    addOutline(hat, 1.07);
     bodyGroup.add(hat);
-    const hatTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(16.2, 0.9, 6, 16),
-      goldMat
-    );
-    hatTrim.rotation.x = Math.PI / 2;
-    hatTrim.position.set(0, 40.6, 0);
-    bodyGroup.add(hatTrim);
+    const hatBand = new THREE.Mesh(new THREE.TorusGeometry(8.5, 0.9, 6, 16), elemAuraMat);
+    hatBand.rotation.x = Math.PI / 2;
+    hatBand.position.set(0, 42.5, 0);
+    bodyGroup.add(hatBand);
+  } else if (classId === 'spear') {
+    // Thương Thủ: Mũ trụ võ tướng + chùm lông đuôi trĩ đỏ rực vút cao!
+    const helm = new THREE.Mesh(GEO.head, goldMat);
+    helm.position.set(0, 38.6, 0);
+    helm.scale.setScalar(1.14);
+    addOutline(helm, 1.1);
+    bodyGroup.add(helm);
+    const plumeBase = new THREE.Mesh(new THREE.ConeGeometry(3.2, 16, 6), redPlumeMat);
+    plumeBase.position.set(0, 50, -3.5);
+    plumeBase.rotation.x = -0.55;
+    bodyGroup.add(plumeBase);
+    const plumeTail = new THREE.Mesh(new THREE.ConeGeometry(2.2, 14, 6), redPlumeMat);
+    plumeTail.position.set(0, 48, -10.5);
+    plumeTail.rotation.x = -1.15;
+    bodyGroup.add(plumeTail);
   } else if (classId === 'greatsword') {
+    // Đại Đao Trọng Giáp: Mũ chiến thần sừng trâu khổng lồ!
     const helm = new THREE.Mesh(GEO.head, armorMat);
     helm.position.set(0, 38.5, 0);
-    helm.scale.setScalar(1.12);
+    helm.scale.setScalar(1.22);
+    addOutline(helm, 1.1);
     bodyGroup.add(helm);
     const crest = new THREE.Mesh(GEO.helmCrest, elemAuraMat);
-    crest.position.set(0, 47, -1);
+    crest.position.set(0, 48, -1);
     bodyGroup.add(crest);
     const hornL = new THREE.Mesh(GEO.horn, goldMat);
-    hornL.position.set(-7.5, 44, 2);
-    hornL.rotation.z = 0.65;
+    hornL.position.set(-9.5, 45.5, 2.5);
+    hornL.rotation.z = 0.78;
+    hornL.scale.setScalar(1.45);
     bodyGroup.add(hornL);
     const hornR = new THREE.Mesh(GEO.horn, goldMat);
-    hornR.position.set(7.5, 44, 2);
-    hornR.rotation.z = -0.65;
+    hornR.position.set(9.5, 45.5, 2.5);
+    hornR.rotation.z = -0.78;
+    hornR.scale.setScalar(1.45);
     bodyGroup.add(hornR);
   } else if (classId === 'assassin') {
-    const hood = new THREE.Mesh(GEO.head, capeMat);
+    // Sát Thủ: Khăn bịt mặt hắc y + khăn choàng cổ đỏ dài phấp phới sau lưng!
+    const hood = new THREE.Mesh(GEO.head, darkUnderMat);
     hood.position.set(0, 38.5, -1);
-    hood.scale.set(1.16, 1.14, 1.18);
+    hood.scale.set(1.18, 1.15, 1.2);
     bodyGroup.add(hood);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(8, 2.0, 2), elemAuraMat);
-    visor.position.set(0, 38.2, 6.2);
+    const mask = new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.2, 4.2), darkUnderMat);
+    mask.position.set(0, 36.2, 4.6);
+    bodyGroup.add(mask);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(8, 1.8, 2), elemAuraMat);
+    visor.position.set(0, 38.6, 6.2);
     bodyGroup.add(visor);
+    const redScarf = new THREE.Mesh(new THREE.BoxGeometry(6, 20, 1.5), redPlumeMat);
+    redScarf.position.set(0, 26, -9.2);
+    redScarf.rotation.x = 0.55;
+    bodyGroup.add(redScarf);
   } else if (classId === 'archer') {
+    // Thần Tiễn: Áo choàng thợ săn có mũ trùm đầu + ống tên!
     const hood = new THREE.Mesh(GEO.head, capeMat);
     hood.position.set(0, 38.5, -1.2);
-    hood.scale.set(1.15, 1.1, 1.18);
+    hood.scale.set(1.18, 1.12, 1.22);
     bodyGroup.add(hood);
     const quiver = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.8, 2.4, 18, 6),
+      new THREE.CylinderGeometry(3.0, 2.4, 20, 6),
       new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.8 })
     );
-    quiver.position.set(5, 25, -9.5);
+    quiver.position.set(5.5, 25, -9.5);
     quiver.rotation.z = -0.35;
     bodyGroup.add(quiver);
-  } else if (classId === 'tangmen') {
+  } else {
+    // Đường Môn: Y phục công tử + mũ quan & trâm ngọc phát sáng!
     const hair = new THREE.Mesh(GEO.head, darkUnderMat);
     hair.position.set(0, 39, -0.8);
     hair.scale.setScalar(1.06);
     bodyGroup.add(hair);
-    const crown = new THREE.Mesh(new THREE.OctahedronGeometry(4.2, 0), elemAuraMat);
-    crown.position.set(0, 45.5, -1);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 4.4, 5.5, 6), goldMat);
+    crown.position.set(0, 44.5, -0.6);
     bodyGroup.add(crown);
-  } else {
-    const hair = new THREE.Mesh(GEO.head, darkUnderMat);
-    hair.position.set(0, 39, -0.5);
-    hair.scale.setScalar(1.05);
-    bodyGroup.add(hair);
-    const bun = new THREE.Mesh(GEO.hairBun, darkUnderMat);
-    bun.position.set(0, 46, -1.5);
-    bodyGroup.add(bun);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.2, 6, 16), elemAuraMat);
-    band.rotation.x = Math.PI / 2;
-    band.position.set(0, 40.5, 0);
-    bodyGroup.add(band);
+    const jadePin = new THREE.Mesh(new THREE.OctahedronGeometry(2.8, 0), elemAuraMat);
+    jadePin.position.set(0, 47.2, 1.5);
+    bodyGroup.add(jadePin);
   }
 
   // === 7. DYNAMIC DUAL-WEAPON PIVOT (Starts hidden when Unarmed / Tay Trắng!) ===
@@ -510,7 +539,14 @@ function buildWeaponGroup3D(
   goldMat: THREE.MeshStandardMaterial
 ): THREE.Group {
   const grp = new THREE.Group();
+  const tasselMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
   if (wClass === 'sword') {
+    // Trường Kiếm: Lưỡi kiếm dài có rãnh huyết, chuôi vàng kim, dải lụa tua rua bay ở đuôi kiếm!
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 10, 6), goldMat);
+    grip.rotation.x = Math.PI / 2;
+    grip.position.set(11, 0, 2);
+    grp.add(grip);
     const hilt = new THREE.Mesh(GEO.swordGuard, goldMat);
     hilt.position.set(11, 0, 8);
     grp.add(hilt);
@@ -519,9 +555,20 @@ function buildWeaponGroup3D(
     blade.castShadow = true;
     addOutline(blade, 1.12);
     grp.add(blade);
+    const bloodGroove = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 1.8, 38),
+      new THREE.MeshBasicMaterial({ color: 0x991b1b })
+    );
+    bloodGroove.position.set(11, 0.7, 30);
+    grp.add(bloodGroove);
     const core = new THREE.Mesh(GEO.swordCore, elemAuraMat);
     core.position.set(11, 0.3, 10);
     grp.add(core);
+    // Dải lụa tua rua ở đuôi kiếm
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(2.0, 12, 5), tasselMat);
+    tassel.rotation.x = -Math.PI / 2 + 0.35;
+    tassel.position.set(11, -1.5, -6);
+    grp.add(tassel);
   } else if (wClass === 'assassin') {
     const bladeR = new THREE.Mesh(GEO.daggerBlade, weaponMat);
     bladeR.position.set(12, 0, 6);
@@ -534,47 +581,76 @@ function buildWeaponGroup3D(
     addOutline(bladeL, 1.14);
     grp.add(bladeL);
   } else if (wClass === 'greatsword') {
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, 5), goldMat);
+    // Trọng Đại Đao: Bản đao khổng lồ răng cưa rực lửa dung nham!
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(24, 5, 5.5), goldMat);
     guard.position.set(13, 2, 7);
     grp.add(guard);
     const blade = new THREE.Mesh(GEO.greatswordBlade, weaponMat);
     blade.position.set(13, 2, 8);
+    blade.scale.set(1.15, 1.1, 1.12);
     blade.castShadow = true;
     addOutline(blade, 1.1);
     grp.add(blade);
-    const flameCore = new THREE.Mesh(GEO.greatswordCore, elemAuraMat);
-    flameCore.position.set(13, 2.5, 10);
+    const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff5500 });
+    for (let t = 0; t < 4; t++) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(2.6, 7.5, 4), lavaMat);
+      tooth.rotation.z = -Math.PI / 2;
+      tooth.position.set(19.5, 2.5, 22 + t * 11);
+      grp.add(tooth);
+    }
+    const flameCore = new THREE.Mesh(GEO.greatswordCore, lavaMat);
+    flameCore.position.set(13, 2.6, 10);
     grp.add(flameCore);
   } else if (wClass === 'spear') {
+    // Trường Thương: Cán thương dài 1.5x chiều cao người (~96), mũi bạc & chùm tua đỏ rực!
     const shaft = new THREE.Mesh(GEO.spearShaft, goldMat);
     shaft.rotation.x = Math.PI / 2;
-    shaft.position.set(12, 0, 14);
+    shaft.scale.set(1.1, 1.24, 1.1);
+    shaft.position.set(12, 0, 18);
     grp.add(shaft);
     const tip = new THREE.Mesh(GEO.spearTip, weaponMat);
-    tip.position.set(12, 0, 52);
+    tip.position.set(12, 0, 64);
+    tip.scale.setScalar(1.22);
     addOutline(tip, 1.14);
     grp.add(tip);
-    const coil = new THREE.Mesh(new THREE.TorusGeometry(4.2, 1.1, 6, 12), elemAuraMat);
-    coil.position.set(12, 0, 51);
+    const redTassel = new THREE.Mesh(new THREE.ConeGeometry(4.2, 11, 7), tasselMat);
+    redTassel.rotation.x = -Math.PI / 2;
+    redTassel.position.set(12, 0, 59);
+    grp.add(redTassel);
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(4.6, 1.1, 6, 12), elemAuraMat);
+    coil.position.set(12, 0, 63);
     grp.add(coil);
   } else if (wClass === 'archer') {
+    // Thần Cung: Cánh cung uốn cong phát sáng + dây cung năng lượng + mũi tên ánh sáng!
     const bow = new THREE.Mesh(GEO.bowArc, weaponMat);
     bow.rotation.x = Math.PI / 2;
     bow.rotation.z = -Math.PI * 0.48;
     bow.position.set(11, 3, 12);
+    bow.scale.setScalar(1.15);
     addOutline(bow, 1.12);
     grp.add(bow);
-    const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 34, 5), elemAuraMat);
+    const bowString = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 44, 5), elemAuraMat);
+    bowString.position.set(11, 3, 8);
+    grp.add(bowString);
+    const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.5, 38, 5), elemAuraMat);
     energyArrow.rotation.x = Math.PI / 2;
-    energyArrow.position.set(11, 3, 20);
+    energyArrow.position.set(11, 3, 22);
     grp.add(energyArrow);
   } else {
+    // Quạt Ám Khí: Quạt sắt mở xòe nan quạt phát quang!
     const fan = new THREE.Mesh(GEO.fanBlade, weaponMat);
     fan.position.set(12, 1, 14);
     fan.rotation.y = Math.PI / 2;
     addOutline(fan, 1.12);
     grp.add(fan);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(19.5, 1.2, 6, 12, 1.56), elemAuraMat);
+    for (let r = -2; r <= 2; r++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.8, 21), elemAuraMat);
+      rib.position.set(12, 1.6, 14);
+      rib.rotation.y = r * 0.28;
+      rib.translateZ(9);
+      grp.add(rib);
+    }
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(20, 1.3, 6, 12, 1.56), elemAuraMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.set(12, 1.5, 14);
     grp.add(rim);
@@ -718,7 +794,7 @@ export function updateFighterRig3D(
   rig.legR.rotation.x = -stride;
   rig.armL.rotation.x = -stride * 0.85;
   rig.bodyGroup.position.y = isMoving ? Math.abs(Math.sin(f.walkPhase * 1.4)) * 2.6 : Math.sin(nowSec * 3.5 + f.id) * 0.6;
-  rig.bodyGroup.rotation.x = f.dashTimer > 0 ? 0.36 : isMoving ? 0.14 : 0;
+  rig.bodyGroup.rotation.x = f.dashTimer > 0 ? 0.38 : isMoving ? 0.22 : 0;
 
   // Flowing Cape billows more dramatically when running or dashing
   rig.capeMesh.rotation.x =
@@ -760,8 +836,14 @@ export function updateFighterRig3D(
   rig.bodyMat.transparent = alpha < 0.98;
   rig.bodyMat.opacity = alpha;
 
-  // Weapon Swing + Right Arm Animation + Ground Telegraph Cone!
-  if (f.attack) {
+  // Weapon Swing + Right Arm Animation + Parry Guard Pose + Ground Telegraph Cone!
+  if (f.parryWindowTimer > 0) {
+    // Parry stance: giơ ngang vũ khí chắn trước ngực + bùng nổ khiên ánh sáng vàng!
+    rig.weaponPivot.rotation.y = Math.PI * 0.48;
+    rig.weaponPivot.rotation.x = -0.35;
+    rig.armR.rotation.x = -0.95;
+    rig.telegraphMesh.visible = false;
+  } else if (f.attack) {
     const atk = f.attack;
     if (atk.phase === 'startup') {
       const p = Math.min(1, atk.timer / Math.max(1, atk.startupMs));

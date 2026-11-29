@@ -220,19 +220,21 @@ export function updateBotAI(
         }
       }
 
-      // Engage & Lock 1v1 Solo Duel when both are available and within 380px
+      // Engage & Lock 1v1 Solo Duel when both are available and within 550px
       if (
         !freeForAll &&
         !bot.isDueling &&
         nearestEnemy &&
         !nearestEnemy.isDueling &&
-        nearestEnemyDistSq < 380 * 380 &&
+        nearestEnemyDistSq < 550 * 550 &&
         (nearestEnemy.weapons[0] !== null || nearestEnemy.weapons[1] !== null)
       ) {
         bot.inDuelWith = nearestEnemy.id;
         bot.isDueling = true;
+        bot.noDamageTimer = 0;
         nearestEnemy.inDuelWith = bot.id;
         nearestEnemy.isDueling = true;
+        nearestEnemy.noDamageTimer = 0;
       }
     }
   }
@@ -451,59 +453,63 @@ export function updateBotAI(
     const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
     bot.facing = angleToEnemy;
 
-    // DUAL-WEAPON SWAP COMBO LOGIC!
+    // WEAPON STATE MACHINE (280px threshold checked every ~0.15s)
     if (activeSlot && otherSlot && bot.weaponSwapCooldown <= 0) {
       const otherIsRanged = CLASS_CONFIGS[otherSlot.classId].isRanged;
-      // Enemy far -> Swap to Ranged weapon to poke!
-      if (enemyDist > 210 && !effectiveIsRanged && otherIsRanged) {
-        bot.aiIntention = 'Đổi VK Tầm Xa tỉa địch!';
+      // > 280px -> Rút vũ khí tầm xa thực hiện Hit & Run!
+      if (enemyDist > 280 && !effectiveIsRanged && otherIsRanged) {
+        bot.aiIntention = 'Rút VK Tầm Xa (Hit & Run)';
         actions.swapWeapon(bot, false, angleToEnemy);
         return;
       }
-      // Enemy close OR staggered -> Weapon Swap Slash into Melee weapon!
-      if ((enemyDist <= 165 || nearestEnemy.staggerTimer > 0) && effectiveIsRanged && !otherIsRanged) {
-        bot.aiIntention = 'Đổi VK Cận Chiến nối Combo!';
+      // <= 280px -> Lập tức kích hoạt Đổi Vũ Khí Chớp Nhoáng rút VK cận chiến!
+      if (enemyDist <= 280 && effectiveIsRanged && !otherIsRanged) {
+        bot.aiIntention = 'Đổi VK Chớp Nhoáng áp sát!';
         actions.swapWeapon(bot, true, angleToEnemy);
         return;
       }
     }
 
-    // --- RANGED AI (ARCHER / TANGMEN) ---
+    // --- RANGED AI: HIT & RUN (Cung / Ám Khí) ---
     if (effectiveIsRanged) {
-      const idealMin = activeSlot?.classId === 'archer' ? 240 : 190;
-      const idealMax = effectiveRange * 0.88;
+      const idealMin = activeSlot?.classId === 'archer' ? 255 : 220;
+      const idealMax = effectiveRange * 0.9;
 
       if (enemyDist < idealMin) {
-        if (activeSlot?.classId === 'tangmen' && bot.specialCooldown <= 0 && enemyDist < 175) {
+        if (activeSlot?.classId === 'tangmen' && bot.specialCooldown <= 0 && enemyDist < 185) {
           bot.aiIntention = 'Đặt Bẫy Khói Độc!';
           actions.startAttack(bot, 'special', angleToEnemy);
           return;
         }
-        if (enemyDist < 145 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
-          bot.aiIntention = 'Lướt lùi thả diều';
+        if (enemyDist < 175 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+          bot.aiIntention = 'Lướt lùi Hit & Run';
           actions.triggerDash(bot, angleToEnemy + Math.PI);
           return;
         }
-        bot.aiIntention = 'Thả diều tầm xa';
-        const kiteAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.4;
+        bot.aiIntention = 'Hit & Run giữ cự ly';
+        const kiteAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.35;
         bot.vx = Math.cos(kiteAngle) * moveSpd;
         bot.vy = Math.sin(kiteAngle) * moveSpd;
+        // Vừa lùi vừa bắn tỉa
+        if (Math.random() < 0.09) {
+          actions.startAttack(bot, 'light', angleToEnemy);
+        }
       } else if (enemyDist > idealMax) {
         bot.aiIntention = 'Áp sát tầm bắn';
-        bot.vx = Math.cos(angleToEnemy) * moveSpd * 0.94;
-        bot.vy = Math.sin(angleToEnemy) * moveSpd * 0.94;
+        bot.vx = Math.cos(angleToEnemy) * moveSpd * 0.96;
+        bot.vy = Math.sin(angleToEnemy) * moveSpd * 0.96;
       } else {
         bot.aiIntention =
-          activeSlot?.classId === 'archer' ? 'Bắn Cầu Vồng Tiễn' : 'Phóng Ám Khí Độc';
+          activeSlot?.classId === 'archer' ? 'Bắn Tiễn Sao Chổi' : 'Phóng Quạt Ám Khí';
         const strafeAngle = angleToEnemy + Math.PI * 0.5 * bot.aiStrafeDir;
-        bot.vx = Math.cos(strafeAngle) * moveSpd * 0.75;
-        bot.vy = Math.sin(strafeAngle) * moveSpd * 0.75;
+        bot.vx = Math.cos(strafeAngle) * moveSpd * 0.78;
+        bot.vy = Math.sin(strafeAngle) * moveSpd * 0.78;
 
-        if (Math.random() < 0.11) {
+        if (Math.random() < 0.14) {
           const kind: AttackKind =
-            bot.specialCooldown <= 0 && Math.random() < 0.36
+            bot.specialCooldown <= 0 && Math.random() < 0.38
               ? 'special'
-              : Math.random() < 0.34
+              : Math.random() < 0.35
               ? 'heavy'
               : 'light';
           actions.startAttack(bot, kind, angleToEnemy);

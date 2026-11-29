@@ -109,6 +109,11 @@ class ZeroLatencyNeuralCaster {
   private inflightFetches: Map<string, Promise<string | null>> = new Map();
   private preloadStarted = false;
 
+  // Anti-Repeat Commentary Engine (v12)
+  private spokenHistory: string[] = [];
+  private eventCooldowns: Map<CasterEventType, number> = new Map();
+  private encounteredPairs: Set<string> = new Set();
+
   constructor() {
     if (typeof window !== 'undefined') {
       setTimeout(() => this.preloadCorePhrases(), 600);
@@ -233,16 +238,22 @@ class ZeroLatencyNeuralCaster {
   public reset(): void {
     this.stopCurrentAudio();
     this.lastSpokenAt = 0;
+    this.spokenHistory = [];
+    this.eventCooldowns.clear();
+    this.encounteredPairs.clear();
     this.onSubtitleChange?.(null);
   }
 
   public interruptAndTrigger(
     type: CasterEventType,
     vars: {
+      fighterId?: number;
+      opponentId?: number;
       name?: string;
       killer?: string;
       victim?: string;
       opponent?: string;
+      opp?: string;
       count?: number;
       ult?: string;
       phase?: number;
@@ -252,6 +263,8 @@ class ZeroLatencyNeuralCaster {
       weaponName?: string;
       prevWeaponName?: string;
       intention?: string;
+      hpRatio?: number;
+      oppHpRatio?: number;
     }
   ): void {
     this.lastSpokenAt = 0;
@@ -261,10 +274,13 @@ class ZeroLatencyNeuralCaster {
   public trigger(
     type: CasterEventType,
     vars: {
+      fighterId?: number;
+      opponentId?: number;
       name?: string;
       killer?: string;
       victim?: string;
       opponent?: string;
+      opp?: string;
       count?: number;
       ult?: string;
       phase?: number;
@@ -274,17 +290,26 @@ class ZeroLatencyNeuralCaster {
       weaponName?: string;
       prevWeaponName?: string;
       intention?: string;
+      hpRatio?: number;
+      oppHpRatio?: number;
     },
     force = false
   ): void {
     if (!this.subtitleEnabled && !this.voiceEnabled) return;
 
     const now = performance.now();
-    if (!force && (this.isPlayingAudio || now - this.lastSpokenAt < 4500)) return;
+    if (!force && (this.isPlayingAudio || now - this.lastSpokenAt < 4400)) return;
+
+    const cdMs = this.getEventCooldownMs(type);
+    const lastTypeAt = this.eventCooldowns.get(type) ?? 0;
+    if (!force && cdMs > 0 && now - lastTypeAt < cdMs) return;
 
     const line = this.pickLine(type, vars);
     if (!line) return;
 
+    this.spokenHistory.push(line.text);
+    if (this.spokenHistory.length > 15) this.spokenHistory.shift();
+    this.eventCooldowns.set(type, now);
     this.lastSpokenAt = now;
     const myToken = ++this.playToken;
 
@@ -294,6 +319,25 @@ class ZeroLatencyNeuralCaster {
     }
 
     void this.playBufferedLine(line.tag, line.text, myToken, force);
+  }
+
+  private getEventCooldownMs(type: CasterEventType): number {
+    switch (type) {
+      case 'loot_unarmed':
+        return 11000;
+      case 'weapon_swap':
+        return 8500;
+      case 'multi_dodge':
+        return 7500;
+      case 'ambient_action':
+        return 5500;
+      case 'switch_focus':
+        return 7000;
+      case 'loot_epic':
+        return 6000;
+      default:
+        return 3000;
+    }
   }
 
   private emitSubtitle(tag: string, text: string): void {
@@ -351,20 +395,31 @@ class ZeroLatencyNeuralCaster {
     }
   }
 
+  private pickUnrepeated(candidates: PreloadedLine[]): PreloadedLine {
+    const fresh = candidates.filter((c) => !this.spokenHistory.includes(c.text));
+    const pool = fresh.length > 0 ? fresh : candidates;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
   private pickFromBank(key: keyof typeof PRELOADED_BANK): PreloadedLine {
     const arr = PRELOADED_BANK[key];
-    const cached = arr.filter((item) => this.audioCache.has(item.text));
-    const pool = cached.length > 0 ? cached : arr;
-    return pool[Math.floor(Math.random() * pool.length)];
+    const fresh = arr.filter((item) => !this.spokenHistory.includes(item.text));
+    const pool = fresh.length > 0 ? fresh : arr;
+    const cached = pool.filter((item) => this.audioCache.has(item.text));
+    const finalPool = cached.length > 0 ? cached : pool;
+    return finalPool[Math.floor(Math.random() * finalPool.length)];
   }
 
   private pickLine(
     type: CasterEventType,
     vars: {
+      fighterId?: number;
+      opponentId?: number;
       name?: string;
       killer?: string;
       victim?: string;
       opponent?: string;
+      opp?: string;
       count?: number;
       ult?: string;
       phase?: number;
@@ -374,12 +429,14 @@ class ZeroLatencyNeuralCaster {
       weaponName?: string;
       prevWeaponName?: string;
       intention?: string;
+      hpRatio?: number;
+      oppHpRatio?: number;
     }
   ): PreloadedLine | null {
     const name = vars.name ?? 'Cao thủ';
     const killer = vars.killer ?? 'Cao thủ';
     const victim = vars.victim ?? 'đối thủ';
-    const opp = vars.opponent;
+    const opp = vars.opponent ?? vars.opp;
     const loc = vars.location ?? 'trên bản đồ';
     const wName = vars.weaponName ?? 'hàng nóng';
     const prevW = vars.prevWeaponName ?? 'vũ khí cũ';
@@ -388,78 +445,254 @@ class ZeroLatencyNeuralCaster {
     switch (type) {
       case 'match_start':
         return this.pickFromBank('match_start');
+
       case 'multi_dodge':
         if (opp) {
-          return {
-            tag: 'MÚA NÉ',
-            text: `Ối giời ơi né kiểu gì mà dẻo như kẹo kéo thế ${name} ơi! ${opp} chém hụt liên tiếp chắc đang cay đỏ cả mắt!`,
-          };
+          return this.pickUnrepeated([
+            {
+              tag: 'MÚA NÉ',
+              text: `Ối giời ơi né kiểu gì mà dẻo như kẹo kéo thế ${name} ơi! ${opp} chém hụt liên tiếp chắc cay đỏ cả mắt!`,
+            },
+            {
+              tag: 'MÚA NÉ',
+              text: `${name} lướt né ${count} phát liên hoàn mất hút luôn! ${opp} đứng quơ gió nhìn tội thực sự!`,
+            },
+            {
+              tag: 'PHẢN XẠ THẦN',
+              text: `Tay ${name} bôi mỡ hay sao mà ${opp} chém hoài không trúng một miếng nào thế này!`,
+            },
+          ]);
         }
         return this.pickFromBank('multi_dodge');
+
       case 'clutch_parry':
-        return {
-          tag: 'LẬT KÈO',
-          text: `Còn đúng cái nịt mà ${name} vẫn bật Parry phản công cực gắt đúng là con cưng của nhà phát hành!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'LẬT KÈO',
+            text: `Còn đúng cái nịt mà ${name} vẫn bật Parry phản công cực gắt đúng là con cưng của nhà phát hành!`,
+          },
+          {
+            tag: 'LẬT KÈO',
+            text: `Một chấm máu mong manh mà ${name} vẫn đỡ đòn cứu mạng không thể tin nổi anh em ơi!`,
+          },
+          {
+            tag: 'CỨU THUA',
+            text: `${name} bật khiên vàng đúng một tích tắc cuối cùng, pha này đối thủ chắc đập bàn phím mất!`,
+          },
+        ]);
+
       case 'bush_chase':
         return this.pickFromBank('bush_chase');
+
       case 'parry_reflect':
         return this.pickFromBank('parry_reflect');
+
       case 'kill_ambush':
-        return {
-          tag: 'HẠ GỤC',
-          text: `Còn đúng cái nịt mà ${killer} vẫn tiễn ${victim} lên bảng đếm số ngay ${loc} quá khét!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'HẠ GỤC',
+            text: `${killer} tiễn ${victim} lên bảng đếm số ngay ${loc} một cách không thể gọn gàng hơn!`,
+          },
+          {
+            tag: 'HẠ GỤC',
+            text: `Combo đẹp như trong phim chưởng! ${killer} dứt điểm ${victim} quá nhanh quá nguy hiểm!`,
+          },
+          {
+            tag: 'BAY MÀU',
+            text: `${victim} chưa kịp bấm nút né đã bị ${killer} cho đăng xuất khỏi trận đấu rồi!`,
+          },
+          {
+            tag: 'LỤM MẠNG',
+            text: `Xong phim luôn ${victim} ơi! ${killer} vừa hốt trọn chiến lợi phẩm ${loc}!`,
+          },
+        ]);
+
       case 'ultimate':
-        return this.pickFromBank('ultimate');
+        return this.pickUnrepeated([
+          {
+            tag: 'TUYỆT KỸ',
+            text: `${name} bung chiêu cuối ${vars.ult ?? 'tuyệt kỹ'} sáng rực cả bầu trời ${loc} rồi anh em ơi!`,
+          },
+          ...PRELOADED_BANK.ultimate,
+        ]);
+
       case 'loot_epic':
-        return {
-          tag: 'HÔI ĐỒ XỊN',
-          text: `${name} vừa đập vỡ rương vớ ngay được ${vars.item ?? 'cây hàng sáng choang'} pha này khối ông chuẩn bị khóc thét!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'HÔI ĐỒ XỊN',
+            text: `${name} vừa vớ ngay được ${vars.item ?? 'cây hàng cực phẩm'} pha này khối ông chuẩn bị khóc thét!`,
+          },
+          {
+            tag: 'ĐỒ THẦN',
+            text: `Ối dồi ôi ${name} nhặt được ${vars.item ?? 'trang bị xịn'} phát sáng chói lòa cả góc map!`,
+          },
+          {
+            tag: 'LÊN ĐỒ',
+            text: `Hàng nóng ${vars.item ?? 'cực phẩm'} đã về tay ${name}, từ giờ ai dám bén mảng lại gần là ăn đủ!`,
+          },
+        ]);
+
       case 'loot_unarmed':
-        return {
-          tag: 'CHẠY HÔI CỦA',
-          text: `Nhìn thanh niên ${name} cắm đầu chạy đi hôi của ${loc} kìa chưa có cây hàng nào mà chạy nhanh hơn cả chó đuổi!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'CHẠY HÔI CỦA',
+            text: `Nhìn thanh niên ${name} cắm đầu chạy đi hôi của ${loc} kìa chưa có cây hàng nào mà chạy nhanh hơn cả gió!`,
+          },
+          {
+            tag: 'TAY TRẮNG',
+            text: `${name} vẫn đang hai bàn tay trắng lượn khắp ${loc} tìm rương, mong là đừng gặp anh đại nào giữa đường!`,
+          },
+          {
+            tag: 'SĂN RƯƠNG',
+            text: `Chưa đủ đồ nghề nên ${name} quyết tâm ngó lơ tất cả lao thẳng tới rương báu ${loc}!`,
+          },
+        ]);
+
       case 'storm':
         return this.pickFromBank('storm');
+
       case 'weapon_swap':
-        return {
-          tag: 'ĐỔI VŨ KHÍ',
-          text: `Đổi từ ${prevW} sang ${wName} nhanh như người yêu cũ trở mặt! ${name} xả combo không cho đối thủ kịp thở luôn!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'ĐỔI VŨ KHÍ',
+            text: `Đổi từ ${prevW} sang ${wName} nhanh như người yêu cũ trở mặt! ${name} xả combo không cho đối thủ kịp thở!`,
+          },
+          {
+            tag: 'CHUYỂN THẾ',
+            text: `${name} cất ${prevW} rút ngay ${wName} lao vào áp sát cực kỳ mượt mà anh em ạ!`,
+          },
+          {
+            tag: 'BIẾN CHIÊU',
+            text: `Pha đổi vũ khí ${wName} quá khét của ${name}, đúng bài Hit and Run chuẩn sách giáo khoa!`,
+          },
+        ]);
+
       case 'ambient_action':
         if (opp) {
-          return {
-            tag: 'CHẠM TRÁN',
-            text: `Á à ${name} với ${opp} chạm mặt nhau ${loc} rồi! Không nói nhiều rút hàng ra phang luôn xem ai mới là trùm khu này!`,
-          };
+          const hasIds = vars.fighterId !== undefined && vars.opponentId !== undefined;
+          const pairKey = hasIds
+            ? `${Math.min(vars.fighterId!, vars.opponentId!)}_${Math.max(vars.fighterId!, vars.opponentId!)}`
+            : `${[name, opp].sort().join('_')}`;
+
+          // Sự kiện "Chạm trán mở đầu" chỉ đọc DUY NHẤT 1 LẦN cho mỗi cặp đấu!
+          if (!this.encounteredPairs.has(pairKey)) {
+            this.encounteredPairs.add(pairKey);
+            return this.pickUnrepeated([
+              {
+                tag: 'CHẠM TRÁN',
+                text: `Á à ${name} với ${opp} chạm mặt nhau ${loc} rồi! Không nói nhiều rút hàng ra phang luôn xem ai mới là trùm khu này!`,
+              },
+              {
+                tag: 'KÈO SOLO 1V1',
+                text: `Khóa kèo solo 1v1 căng đét giữa ${name} và ${opp} ngay tại ${loc}! Không ai được phép vào phá đám đâu nhé!`,
+              },
+            ]);
+          }
+
+          // Các diễn biến tiếp theo trong lúc hai bên đang solo (chênh lệch máu, cà khịa kỹ năng, nhịp đấu):
+          const hpDiff = (vars.hpRatio ?? 0.8) - (vars.oppHpRatio ?? 0.8);
+          if (hpDiff <= -0.22) {
+            return this.pickUnrepeated([
+              {
+                tag: 'BẤT LỢI',
+                text: `${name} đang bị ${opp} ép góc tụt máu thê thảm rồi, không bật Parry lật kèo là dễ toang lắm!`,
+              },
+              {
+                tag: 'NGUY HIỂM',
+                text: `Cây máu của ${name} mỏng hơn tờ giấy rồi kìa, ${opp} chỉ cần thêm một combo nữa là xong phim!`,
+              },
+            ]);
+          }
+          if (hpDiff >= 0.22) {
+            return this.pickUnrepeated([
+              {
+                tag: 'ÁP ĐẢO',
+                text: `${name} đang vả ${opp} không trượt phát nào, lượng máu chênh lệch quá rõ ràng luôn!`,
+              },
+              {
+                tag: 'TRÊN CƠ',
+                text: `${opp} dính đòn liên tục thở không ra hơi trước sức ép khủng khiếp của ${name}!`,
+              },
+            ]);
+          }
+
+          return this.pickUnrepeated([
+            {
+              tag: 'SO GĂNG',
+              text: `Hai ông ${name} và ${opp} vẫn đang vờn nhau từng nhịp một ${loc}, chỉ cần sẩy tay một tích tắc là trả giá ngay!`,
+            },
+            {
+              tag: 'CÀ KHỊA',
+              text: `${name} với ${opp} múa chiêu qua lại nãy giờ vẫn chưa ai chịu nằm xuống, kèo này ngang tài ngang sức thực sự!`,
+            },
+            {
+              tag: 'CĂNG ĐÉT',
+              text: `Chiêu thức bay tung tóe ${loc}! ${name} và ${opp} đang ăn miếng trả miếng không khoan nhượng!`,
+            },
+            {
+              tag: 'ĐỌC VỊ',
+              text: `Pha solo giữa ${name} và ${opp} căng như dây đàn, xem ai canh chuẩn nhịp Parry hơn nào!`,
+            },
+          ]);
         }
-        return {
-          tag: 'SOI MAP',
-          text: `Nhìn thanh niên ${name} đang ${vars.intention?.toLowerCase() ?? 'đi hôi của'} ${loc} kìa chạy hăng hái thực sự!`,
-        };
+
+        return this.pickUnrepeated([
+          {
+            tag: 'SOI MAP',
+            text: `Nhìn thanh niên ${name} đang ${vars.intention?.toLowerCase() ?? 'đi hôi của'} ${loc} kìa chạy hăng hái thực sự!`,
+          },
+          {
+            tag: 'TUẦN TRA',
+            text: `${name} đang lượn lờ quanh ${loc} săn tìm rương xịn, chuẩn bị sẵn sàng cho kèo solo sắp tới!`,
+          },
+          {
+            tag: 'DI CHUYỂN',
+            text: `Theo chân ${name} tiến sâu vào ${loc}, không biết có cao thủ nào đang phục kích gần đây không!`,
+          },
+        ]);
+
       case 'switch_focus':
-        return {
-          tag: 'SOI CAO THỦ',
-          text: `Cùng camera ghé qua xem thanh niên ${name} đang làm trò gì ${loc} nhé anh em!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'SOI CAO THỦ',
+            text: `Cùng camera ghé qua xem thanh niên ${name} đang làm trò gì ${loc} nhé anh em!`,
+          },
+          {
+            tag: 'CHUYỂN CẢNH',
+            text: `Chuyển góc máy sang ${name} ở ${loc}, xem pha xử lý tiếp theo có gắt như lời đồn không!`,
+          },
+        ]);
+
       case 'kill_streak':
-        return {
-          tag: `CHUỖI ${count} MẠNG`,
-          text: `${killer} đang gánh cả bản đồ với ${count} mạng hạ gục liên tiếp ${loc} không ai cản nổi!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: `CHUỖI ${count} MẠNG`,
+            text: `${killer} đang gánh cả bản đồ với ${count} mạng hạ gục liên tiếp ${loc} không ai cản nổi!`,
+          },
+          {
+            tag: `THẦN SÁT ${count}`,
+            text: `Quá tàn bạo! ${killer} vừa nâng chuỗi hạ gục lên con số ${count}, cả sảnh nhìn thấy tên là tự động né!`,
+          },
+        ]);
+
       case 'followed_killed':
-        return {
-          tag: 'BAY MÀU',
-          text: `${victim} đã lên bảng đếm số rồi chuyển ngay camera sang kẻ chiến thắng ${killer}!`,
-        };
+        return this.pickUnrepeated([
+          {
+            tag: 'BAY MÀU',
+            text: `${victim} đã lên bảng đếm số rồi chuyển ngay camera sang kẻ chiến thắng ${killer}!`,
+          },
+          {
+            tag: 'ĐỔI CHỦ',
+            text: `${victim} chính thức đăng xuất! Giờ cùng bám theo bước chân của ${killer} thôi anh em!`,
+          },
+        ]);
+
       case 'winner':
         return {
           tag: 'TOP 1 VÕ LÂM',
           text: `Chúc mừng ${name} vô địch Top 1 ${loc} với ${count} mạng hạ gục đúng là trùm cuối của giải đấu!`,
         };
+
       default:
         return null;
     }

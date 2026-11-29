@@ -209,6 +209,7 @@ export interface Fighter {
   aggroMemoryTimer: number;
   inDuelWith: number | null;
   isDueling: boolean;
+  noDamageTimer: number;
 }
 
 export interface Obstacle {

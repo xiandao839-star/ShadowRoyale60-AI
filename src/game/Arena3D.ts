@@ -146,7 +146,7 @@ export class Arena3DEngine {
   private chestMeshes: Map<number, THREE.Group> = new Map();
   private lootDropMeshes: Map<number, THREE.Group> = new Map();
   private scrollMeshes: Map<number, THREE.Group> = new Map();
-  private projMeshes: Map<number, THREE.Mesh> = new Map();
+  private projMeshes: Map<number, THREE.Object3D> = new Map();
   private trapMeshes: Map<number, THREE.Mesh> = new Map();
   private skySwordMeshes: Map<SkySwordFX, THREE.Mesh> = new Map();
   private campfireMeshes: THREE.Mesh[] = [];
@@ -224,8 +224,6 @@ export class Arena3DEngine {
 
   // Reusable geometries for dynamic VFX
   private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
-  private arrowGeo = new THREE.BoxGeometry(3.0, 3.0, 28);
-  private shurikenGeo = new THREE.OctahedronGeometry(5.8, 0);
   private skySwordGeo = new THREE.ConeGeometry(5.0, 46, 6);
   private afterimageGeo = new THREE.CapsuleGeometry(8.5, 22, 4, 8);
 
@@ -784,6 +782,7 @@ export class Arena3DEngine {
         aggroMemoryTimer: 0,
         inDuelWith: null,
         isDueling: false,
+        noDamageTimer: 0,
       };
       this.fighters.push(fighter);
 
@@ -1212,15 +1211,16 @@ export class Arena3DEngine {
     range: number,
     color: number
   ): void {
-    // Bold 2x High-Contrast Anime Sword-Qi Crescent (opacity: 0.95!)
-    const bigRange = range * 1.42;
+    // Bold Multi-Layer Anime Sword-Qi Crescent Ribbon (AdditiveBlending Glow!)
+    const bigRange = range * 1.48;
     const outerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.34, bigRange * 1.15, 26, 1, -arcRad / 2, arcRad),
+      new THREE.RingGeometry(bigRange * 0.34, bigRange * 1.18, 28, 1, -arcRad / 2, arcRad),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
@@ -1228,15 +1228,16 @@ export class Arena3DEngine {
     outerMesh.rotation.z = -angle;
     outerMesh.position.set(x, 26, y);
     this.fxGroup.add(outerMesh);
-    this.slashes3D.push({ mesh: outerMesh, life: 240, maxLife: 240 });
+    this.slashes3D.push({ mesh: outerMesh, life: 250, maxLife: 250 });
 
     const innerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.72, bigRange * 0.98, 22, 1, -arcRad * 0.44, arcRad * 0.88),
+      new THREE.RingGeometry(bigRange * 0.72, bigRange * 1.0, 24, 1, -arcRad * 0.44, arcRad * 0.88),
       new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
@@ -1244,10 +1245,27 @@ export class Arena3DEngine {
     innerMesh.rotation.z = -angle;
     innerMesh.position.set(x, 29, y);
     this.fxGroup.add(innerMesh);
-    this.slashes3D.push({ mesh: innerMesh, life: 165, maxLife: 165 });
+    this.slashes3D.push({ mesh: innerMesh, life: 170, maxLife: 170 });
+
+    // Vệt cháy đen nứt toác dưới mặt đất (Ground Scorch Crack)!
+    const scorch = new THREE.Mesh(
+      new THREE.RingGeometry(bigRange * 0.55, bigRange * 0.82, 18, 1, -arcRad * 0.38, arcRad * 0.76),
+      new THREE.MeshBasicMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    scorch.rotation.x = -Math.PI / 2;
+    scorch.rotation.z = -angle;
+    scorch.position.set(x, 2.2, y);
+    this.fxGroup.add(scorch);
+    this.slashes3D.push({ mesh: scorch, life: 420, maxLife: 420 });
 
     const sparkMat = new THREE.MeshBasicMaterial({ color });
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 12; i++) {
       const a = angle + (Math.random() - 0.5) * arcRad;
       const r = bigRange * (0.65 + Math.random() * 0.35);
       const sp = new THREE.Mesh(this.sparkGeo, sparkMat);
@@ -1255,11 +1273,11 @@ export class Arena3DEngine {
       this.fxGroup.add(sp);
       this.sparks3D.push({
         mesh: sp,
-        vx: Math.cos(a) * 140,
-        vy: 90 + Math.random() * 110,
-        vz: Math.sin(a) * 140,
-        life: 260,
-        maxLife: 260,
+        vx: Math.cos(a) * 165,
+        vy: 100 + Math.random() * 125,
+        vz: Math.sin(a) * 165,
+        life: 280,
+        maxLife: 280,
       });
     }
   }
@@ -1507,11 +1525,43 @@ export class Arena3DEngine {
     if (this.isNearCamera(f.x, f.y)) {
       this.spawnFloatingText(f.x, f.y, `★ ${ult.name}`, ult.hex, 14, 720);
       soundFX.playParry();
+      // Cột Sáng Thiên Địa & Pháp Trận Khổng Lồ trên mặt đất!
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(18, 42, 420, 16, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: ult.color,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      pillar.position.set(f.x, 210, f.y);
+      this.fxGroup.add(pillar);
+      this.slashes3D.push({ mesh: pillar, life: 420, maxLife: 420 });
+
+      const formation = new THREE.Mesh(
+        new THREE.RingGeometry(95, 165, 28),
+        new THREE.MeshBasicMaterial({
+          color: ult.color,
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      formation.rotation.x = -Math.PI / 2;
+      formation.position.set(f.x, 4, f.y);
+      this.fxGroup.add(formation);
+      this.slashes3D.push({ mesh: formation, life: 520, maxLife: 520 });
     }
     if (this.isFocusedCombat(f.id)) {
-      tiktokCaster.trigger('ultimate', { name: f.name, ult: ult.name });
+      this.hitStopTimer = 30; // 30ms Hit-stop cực kỳ uy lực!
+      tiktokCaster.trigger('ultimate', { name: f.name, ult: ult.name, location: f.locationName });
     }
-    this.spawnRing3D(f.x, f.y, 145, ult.color, 360);
+    this.spawnRing3D(f.x, f.y, 185, ult.color, 420);
 
     if (f.ultimateId === 'van_kiem') {
       const tx = f.x + Math.cos(angle) * 180;
@@ -1621,14 +1671,63 @@ export class Arena3DEngine {
       hitIds: new Set<number>(),
     });
 
-    const mesh = new THREE.Mesh(
-      kind === 'shuriken' ? this.shurikenGeo : this.arrowGeo,
-      new THREE.MeshBasicMaterial({ color })
-    );
-    mesh.position.set(px, 20, py);
-    mesh.rotation.y = Math.PI / 2 - angle;
-    this.fxGroup.add(mesh);
-    this.projMeshes.set(id, mesh);
+    const projGroup = new THREE.Group();
+    if (kind === 'shuriken') {
+      // Quạt Ám Khí phát quang xoay tít + viền ánh sáng
+      const fanBlade = new THREE.Mesh(
+        new THREE.CylinderGeometry(11, 2, 1.5, 8, 1, false, -0.9, 1.8),
+        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+      );
+      projGroup.add(fanBlade);
+      const glowHalo = new THREE.Mesh(
+        new THREE.RingGeometry(8, 13, 14),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.75,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      glowHalo.rotation.x = Math.PI / 2;
+      projGroup.add(glowHalo);
+    } else {
+      // Mũi tên ánh sáng kéo theo đuôi sao chổi rực rỡ (Comet Arrow)!
+      const tip = new THREE.Mesh(
+        new THREE.ConeGeometry(3.2, 12, 5),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      tip.rotation.x = Math.PI / 2;
+      tip.position.z = 12;
+      projGroup.add(tip);
+
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.1, 1.1, 22, 6),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      shaft.rotation.x = Math.PI / 2;
+      projGroup.add(shaft);
+
+      const cometTail = new THREE.Mesh(
+        new THREE.ConeGeometry(4.8, 36, 8),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      cometTail.rotation.x = -Math.PI / 2;
+      cometTail.position.z = -18;
+      projGroup.add(cometTail);
+    }
+
+    projGroup.position.set(px, 24, py);
+    projGroup.rotation.y = Math.PI / 2 - angle;
+    this.fxGroup.add(projGroup);
+    this.projMeshes.set(id, projGroup);
   }
 
   private triggerParry = (f: Fighter): void => {
@@ -1661,7 +1760,7 @@ export class Arena3DEngine {
     f.dashVx = Math.cos(angle) * DASH_SPEED;
     f.dashVy = Math.sin(angle) * DASH_SPEED;
     if (this.isNearCamera(f.x, f.y)) {
-      if (f.classId === 'assassin') this.spawnAfterimages3D(f, angle);
+      this.spawnAfterimages3D(f, angle);
       soundFX.playDash();
     }
   };
@@ -1819,16 +1918,20 @@ export class Arena3DEngine {
           });
         } else {
           tiktokCaster.trigger('ambient_action', {
+            fighterId: foc.id,
+            opponentId: opp?.id,
             name: foc.name,
             opponent: opp?.name,
             location: foc.locationName,
             intention: foc.aiIntention,
+            hpRatio: foc.hp / foc.maxHp,
+            oppHpRatio: opp ? opp.hp / opp.maxHp : 1,
           });
         }
       }
     }
 
-    // 2. Player Movement & 1v1 Duel Lock Sync
+    // 2. Player Movement & 1v1 Duel Lock Sync (max 550px, auto-unlock after 4s no damage!)
     let currentAliveCount = 0;
     for (const f of this.fighters) {
       if (f.alive) currentAliveCount++;
@@ -1839,16 +1942,26 @@ export class Arena3DEngine {
       if (freeForAll) {
         f.inDuelWith = null;
         f.isDueling = false;
+        f.noDamageTimer = 0;
       } else if (f.inDuelWith !== null) {
+        f.noDamageTimer += dtMs;
         const partner = this.fighters.find((p) => p.id === f.inDuelWith && p.alive);
-        if (!partner || partner.inDuelWith !== f.id || Math.hypot(f.x - partner.x, f.y - partner.y) > 720) {
+        const dist = partner ? Math.hypot(f.x - partner.x, f.y - partner.y) : Infinity;
+        if (!partner || partner.inDuelWith !== f.id || dist > 550 || f.noDamageTimer >= 4000) {
+          if (partner && partner.inDuelWith === f.id) {
+            partner.inDuelWith = null;
+            partner.isDueling = false;
+            partner.noDamageTimer = 0;
+          }
           f.inDuelWith = null;
           f.isDueling = false;
+          f.noDamageTimer = 0;
         } else {
           f.isDueling = true;
         }
       } else {
         f.isDueling = false;
+        f.noDamageTimer = 0;
       }
     }
 
@@ -2583,6 +2696,8 @@ export class Arena3DEngine {
 
     if (attacker) {
       target.lastAttackerId = attacker.id;
+      target.noDamageTimer = 0;
+      attacker.noDamageTimer = 0;
       // Refresh 4-second Combat Aggro Memory on both combatants when hit!
       target.lastEnemyId = attacker.id;
       target.lastEnemyX = attacker.x;
@@ -2818,7 +2933,11 @@ export class Arena3DEngine {
           p.life = 900;
           p.hitIds.clear();
           if (mesh) {
-            (mesh.material as THREE.MeshBasicMaterial).color.setHex(0xfacc15);
+            mesh.traverse((c) => {
+              if (c instanceof THREE.Mesh && c.material instanceof THREE.MeshBasicMaterial) {
+                c.material.color.setHex(0xfacc15);
+              }
+            });
             mesh.rotation.y = Math.PI / 2 - p.angle;
           }
           if (this.isNearCamera(target.x, target.y)) {
@@ -3195,7 +3314,7 @@ export class Arena3DEngine {
       const sy = (-this.projVec.y * 0.5 + 0.5) * h;
       if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) continue;
 
-      const tag = `[${ld.label}]`;
+      const tag = ld.label.replace(/^\[+|\]+$/g, '');
       ctx.font = '700 10px ui-sans-serif, system-ui, sans-serif';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
