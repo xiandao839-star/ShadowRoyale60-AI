@@ -1,7 +1,10 @@
 /**
- * Camera-Locked Funny Vietnamese TikTok AI Caster (v6.2)
- * Powered 100% by Neural Female Voice (vi-VN-HoaiMyNeural) via /api/tts + Audio Blob Cache.
- * ZERO window.speechSynthesis!
+ * Camera-Locked Funny Vietnamese TikTok AI Caster (v7.0)
+ * - 100% Neural Female Voice (vi-VN-HoaiMyNeural) via /api/tts
+ * - Preloads 25 short comma-free exclamations into RAM Blob URLs on startup (0ms latency!)
+ * - Full MP3 download before showing subtitle & playing for dynamic character lines (ZERO stutter!)
+ * - Single Audio Channel with smooth 120ms fade-out on interruption
+ * - ZERO window.speechSynthesis!
  */
 export type CasterEventType =
   | 'match_start'
@@ -25,19 +28,84 @@ export interface CasterSubtitle {
   timestamp: number;
 }
 
-class NeuralTikTokCaster {
+interface PreloadedLine {
+  tag: string;
+  text: string;
+}
+
+// 25 crisp, short, comma-free Vietnamese exclamations preloaded at startup for 0ms playback!
+const PRELOADED_BANK: Record<
+  'match_start' | 'multi_dodge' | 'clutch_parry' | 'bush_chase' | 'parry_reflect' | 'kill_ambush' | 'ultimate' | 'loot_epic' | 'storm',
+  PreloadedLine[]
+> = {
+  match_start: [
+    { tag: 'KHAI CUỘC', text: 'Sáu mươi cao thủ đã hạ cánh xuống chiến trường đêm trăng cực cháy!' },
+    { tag: 'KHAI CUỘC', text: 'Trận chiến sinh tồn bắt đầu rồi anh em ơi cùng soi cao thủ nhé!' },
+  ],
+  multi_dodge: [
+    { tag: 'SIÊU NÉ ĐÒN', text: 'Trời ơi pha né đòn mượt như bôi mỡ không trượt nhịp nào!' },
+    { tag: 'SIÊU NÉ ĐÒN', text: 'Bóng ma tốc độ là đây chứ đâu né liên hoàn quá ảo diệu!' },
+    { tag: 'SIÊU NÉ ĐÒN', text: 'Phản xạ thượng thừa reset hồi chiêu liên tục quá đỉnh cao!' },
+  ],
+  clutch_parry: [
+    { tag: 'LẬT KÈO', text: 'Còn đúng một chấm máu mà vẫn bật Parry thần sầu quá cháy!' },
+    { tag: 'LẬT KÈO', text: 'Pha đỡ đòn cứu mạng ở giây cuối cùng đỉnh của chóp luôn!' },
+    { tag: 'LẬT KÈO', text: 'Tưởng nằm xuống rồi ai ngờ phản công ngoạn mục không thể tin nổi!' },
+  ],
+  bush_chase: [
+    { tag: 'LÙA BỤI CỎ', text: 'Tưởng chui bụi cỏ là thoát à ăn ngay một đường kiếm vào bụi!' },
+    { tag: 'LÙA BỤI CỎ', text: 'Núp lùm không ăn thua đâu cao thủ lao thẳng vào bụi quét sạch!' },
+    { tag: 'LÙA BỤI CỎ', text: 'Lôi đầu kẻ địch ra khỏi bụi cỏ quá gắt luôn anh em ơi!' },
+  ],
+  parry_reflect: [
+    { tag: 'PHẢN ĐẠN', text: 'Gậy ông đập lưng ông chém bật ngược mũi tên quá mãn nhãn!' },
+    { tag: 'PHẢN ĐẠN', text: 'Pha phản đạn chuẩn từng tích tắc khiến đối thủ đứng hình!' },
+    { tag: 'PHẢN ĐẠN', text: 'Bắn từ xa mà gặp cao thủ Parry thì chỉ có nước khóc thét!' },
+  ],
+  kill_ambush: [
+    { tag: 'HẠ GỤC', text: 'Một pha kết liễu gọn gàng tiễn đối thủ lên bảng đếm số!' },
+    { tag: 'HẠ GỤC', text: 'Quá nhanh quá nguy hiểm đối thủ không kịp trở tay luôn!' },
+    { tag: 'HẠ GỤC', text: 'Combo đẹp như trong phim hạ gục đối thủ trong chớp mắt!' },
+  ],
+  ultimate: [
+    { tag: 'TUYỆT KỸ', text: 'Ánh sáng rực trời chiêu cuối bí kíp đã được kích hoạt quá đẹp!' },
+    { tag: 'TUYỆT KỸ', text: 'Bung tuyệt kỹ hủy diệt cả một góc bản đồ cháy máy rồi!' },
+    { tag: 'TUYỆT KỸ', text: 'Chiêu cuối bùng nổ sát thương cực khủng anh em mau xem kìa!' },
+  ],
+  loot_epic: [
+    { tag: 'ĐỒ THẦN', text: 'Rương thần phát sáng lên đồ cực phẩm chuẩn bị làm trùm bản đồ!' },
+    { tag: 'ĐỒ THẦN', text: 'Nhặt được bí kíp xịn sò rồi từ giờ ai dám đụng vào đây!' },
+    { tag: 'ĐỒ THẦN', text: 'Trang bị lấp lánh hào quang sức mạnh tăng vọt quá bá đạo!' },
+  ],
+  storm: [
+    { tag: 'VÒNG BO', text: 'Vòng bo lửa đang thu hẹp dồn các cao thủ vào đại chiến trung tâm!' },
+    { tag: 'VÒNG BO', text: 'Không còn chỗ trốn nữa rồi tất cả chuẩn bị lao vào quyết chiến!' },
+  ],
+};
+
+class ZeroLatencyNeuralCaster {
   public voiceEnabled = false;
   public subtitleEnabled = true;
 
   private lastSpokenAt = 0;
   private seq = 1;
-  private currentSubtitle: CasterSubtitle | null = null;
+  private playToken = 0;
+  private isPlayingAudio = false;
   private onSubtitleChange?: (sub: CasterSubtitle | null) => void;
 
-  // Managed HTMLAudioElement + In-Memory Audio Blob URL Cache
+  // Single Audio Channel + In-Memory Blob URL Cache
   private currentAudio: HTMLAudioElement | null = null;
-  private abortController: AbortController | null = null;
+  private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private audioCache: Map<string, string> = new Map();
+  private inflightFetches: Map<string, Promise<string | null>> = new Map();
+  private preloadStarted = false;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      // Kick off silent background preloading of the 25 core phrases
+      setTimeout(() => this.preloadCorePhrases(), 600);
+    }
+  }
 
   public setCallback(cb: (sub: CasterSubtitle | null) => void): void {
     this.onSubtitleChange = cb;
@@ -45,32 +113,134 @@ class NeuralTikTokCaster {
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
-    if (!enabled) {
-      this.stopCurrentAudio();
+    if (enabled) {
+      this.preloadCorePhrases();
+    } else {
+      this.playToken++;
+      this.fadeOutAndStop();
     }
   }
 
+  /**
+   * Background preloader for all 25 core phrases (3 concurrent fetches -> 0ms playback later!)
+   */
+  public preloadCorePhrases(): void {
+    if (this.preloadStarted || typeof fetch === 'undefined') return;
+    this.preloadStarted = true;
+
+    const allTexts: string[] = [];
+    for (const bucket of Object.values(PRELOADED_BANK)) {
+      for (const item of bucket) {
+        allTexts.push(item.text);
+      }
+    }
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < allTexts.length) {
+        const idx = cursor++;
+        const text = allTexts[idx];
+        await this.fetchAudioBlobUrl(text);
+      }
+    };
+
+    // 3 gentle parallel workers so we saturate browser cache quickly without hammering server
+    for (let w = 0; w < 3; w++) {
+      worker().catch(() => {});
+    }
+  }
+
+  /**
+   * Downloads 100% of the MP3 into RAM as a Blob URL (deduplicated & cached).
+   */
+  private async fetchAudioBlobUrl(text: string): Promise<string | null> {
+    const cached = this.audioCache.get(text);
+    if (cached) return cached;
+
+    const existing = this.inflightFetches.get(text);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(`/api/tts?text=${encodeURIComponent(text)}`);
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        if (blob.size < 200) return null;
+        const blobUrl = URL.createObjectURL(blob);
+        this.audioCache.set(text, blobUrl);
+        return blobUrl;
+      } catch {
+        return null;
+      } finally {
+        this.inflightFetches.delete(text);
+      }
+    })();
+
+    this.inflightFetches.set(text, promise);
+    return promise;
+  }
+
+  /**
+   * Smoothly fades out the currently playing audio over ~120ms (Single Audio Channel).
+   */
+  public fadeOutAndStop(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.fadeTimer) {
+        clearInterval(this.fadeTimer);
+        this.fadeTimer = null;
+      }
+      const audio = this.currentAudio;
+      this.currentAudio = null;
+      this.isPlayingAudio = false;
+
+      if (!audio || audio.paused) {
+        resolve();
+        return;
+      }
+
+      let vol = audio.volume;
+      this.fadeTimer = setInterval(() => {
+        vol = Math.max(0, vol - 0.22);
+        try {
+          audio.volume = vol;
+        } catch {
+          // ignore
+        }
+        if (vol <= 0.02) {
+          if (this.fadeTimer) {
+            clearInterval(this.fadeTimer);
+            this.fadeTimer = null;
+          }
+          audio.pause();
+          audio.currentTime = 0;
+          resolve();
+        }
+      }, 24);
+    });
+  }
+
   public stopCurrentAudio(): void {
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
+    this.playToken++;
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
     }
     if (this.currentAudio) {
       this.currentAudio.pause();
       this.currentAudio.currentTime = 0;
       this.currentAudio = null;
     }
+    this.isPlayingAudio = false;
   }
 
   public reset(): void {
     this.stopCurrentAudio();
     this.lastSpokenAt = 0;
-    this.currentSubtitle = null;
     this.onSubtitleChange?.(null);
   }
 
   /**
-   * Immediately interrupts any ongoing line and introduces the newly followed character.
+   * High-priority interrupt (camera focus switch, followed fighter eliminated, or winner).
    */
   public interruptAndTrigger(
     type: CasterEventType,
@@ -85,7 +255,6 @@ class NeuralTikTokCaster {
       item?: string;
     }
   ): void {
-    this.stopCurrentAudio();
     this.lastSpokenAt = 0;
     this.trigger(type, vars, true);
   }
@@ -107,79 +276,98 @@ class NeuralTikTokCaster {
     if (!this.subtitleEnabled && !this.voiceEnabled) return;
 
     const now = performance.now();
-    // 6.2s pacing between lines unless forced (e.g. switching camera focus or victory)
-    if (!force && now - this.lastSpokenAt < 6200) return;
+    // Respect single-channel pacing: never overlap mid-sentence unless forced!
+    if (!force && (this.isPlayingAudio || now - this.lastSpokenAt < 5800)) return;
 
     const line = this.pickLine(type, vars);
     if (!line) return;
 
     this.lastSpokenAt = now;
-    const sub: CasterSubtitle = {
-      id: this.seq++,
-      text: line.text,
-      tag: line.tag,
-      timestamp: Date.now(),
-    };
-    this.currentSubtitle = sub;
-    this.onSubtitleChange?.(sub);
+    const myToken = ++this.playToken;
 
-    if (this.voiceEnabled) {
-      this.playNeuralVoice(line.text);
+    // If voice is OFF, just show subtitle immediately
+    if (!this.voiceEnabled) {
+      this.emitSubtitle(line.tag, line.text);
+      return;
     }
+
+    // Voice ON: wait for 100% MP3 Blob URL (0ms if preloaded!) BEFORE showing subtitle & playing!
+    void this.playBufferedLine(line.tag, line.text, myToken, force);
   }
 
-  private async playNeuralVoice(text: string): Promise<void> {
-    this.stopCurrentAudio();
+  private emitSubtitle(tag: string, text: string): void {
+    if (!this.subtitleEnabled) return;
+    this.onSubtitleChange?.({
+      id: this.seq++,
+      tag,
+      text,
+      timestamp: Date.now(),
+    });
+  }
+
+  private async playBufferedLine(
+    tag: string,
+    text: string,
+    token: number,
+    interruptPrev: boolean
+  ): Promise<void> {
+    // 1. Download 100% of MP3 (instant 0ms if already in preload cache!)
+    const blobUrl = await this.fetchAudioBlobUrl(text);
+
+    // 2. If a newer priority event superseded us while fetching, abort silently
+    if (token !== this.playToken || !this.voiceEnabled) return;
+
+    // 3. Smoothly fade out any previous line on the Single Audio Channel
+    if (interruptPrev && this.currentAudio) {
+      await this.fadeOutAndStop();
+      if (token !== this.playToken || !this.voiceEnabled) return;
+    }
+
+    // 4. Display subtitle and start buffered MP3 playback at the EXACT same moment!
+    this.emitSubtitle(tag, text);
+    if (!blobUrl) return;
+
+    const audio = new Audio(blobUrl);
+    audio.volume = 0.94;
+    this.currentAudio = audio;
+    this.isPlayingAudio = true;
+
+    audio.onended = () => {
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this.isPlayingAudio = false;
+      }
+    };
+    audio.onerror = () => {
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this.isPlayingAudio = false;
+      }
+    };
 
     try {
-      let blobUrl = this.audioCache.get(text);
-
-      if (!blobUrl) {
-        const controller = new AbortController();
-        this.abortController = controller;
-
-        const resp = await fetch(`/api/tts?text=${encodeURIComponent(text)}`, {
-          signal: controller.signal,
-        });
-        if (!resp.ok) return;
-
-        const blob = await resp.blob();
-        if (controller.signal.aborted) return;
-
-        blobUrl = URL.createObjectURL(blob);
-        // Keep cache bounded at 45 clips
-        if (this.audioCache.size >= 45) {
-          const oldestKey = this.audioCache.keys().next().value;
-          if (oldestKey) {
-            const oldUrl = this.audioCache.get(oldestKey);
-            if (oldUrl) URL.revokeObjectURL(oldUrl);
-            this.audioCache.delete(oldestKey);
-          }
-        }
-        this.audioCache.set(text, blobUrl);
-      }
-
-      const audio = new Audio(blobUrl);
-      audio.volume = 0.92;
-      this.currentAudio = audio;
-      await audio.play().catch(() => {
-        // Mobile autoplay policy may wait for next user tap
-      });
+      await audio.play();
     } catch {
-      // Aborted or network unavailable
+      if (this.currentAudio === audio) {
+        this.currentAudio = null;
+        this.isPlayingAudio = false;
+      }
     }
   }
 
-  public getCurrentSubtitle(): CasterSubtitle | null {
-    if (this.currentSubtitle && Date.now() - this.currentSubtitle.timestamp > 5800) {
-      return null;
-    }
-    return this.currentSubtitle;
+  private pickFromBank(
+    key: keyof typeof PRELOADED_BANK
+  ): PreloadedLine {
+    const arr = PRELOADED_BANK[key];
+    // Prefer an already-cached phrase for guaranteed 0ms playback!
+    const cached = arr.filter((item) => this.audioCache.has(item.text));
+    const pool = cached.length > 0 ? cached : arr;
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
   private pickLine(
     type: CasterEventType,
-    v: {
+    vars: {
       name?: string;
       killer?: string;
       victim?: string;
@@ -189,149 +377,56 @@ class NeuralTikTokCaster {
       className?: string;
       item?: string;
     }
-  ): { tag: string; text: string } | null {
-    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  ): PreloadedLine | null {
+    const name = vars.name ?? 'Cao thủ';
+    const killer = vars.killer ?? 'Cao thủ';
+    const victim = vars.victim ?? 'đối thủ';
+    const cls = vars.className ?? 'Võ hiệp';
+    const count = vars.count ?? 2;
 
-    if (type === 'match_start') {
-      return {
-        tag: 'KHAI CUỘC',
-        text: '60 chiến thần đã đổ bộ xuống đại bản đồ 8000 mét vuông! Cùng theo chân các cao thủ đi loot đồ và săn bí kíp nhé!',
-      };
+    switch (type) {
+      case 'match_start':
+        return this.pickFromBank('match_start');
+      case 'multi_dodge':
+        return this.pickFromBank('multi_dodge');
+      case 'clutch_parry':
+        return this.pickFromBank('clutch_parry');
+      case 'bush_chase':
+        return this.pickFromBank('bush_chase');
+      case 'parry_reflect':
+        return this.pickFromBank('parry_reflect');
+      case 'kill_ambush':
+        return this.pickFromBank('kill_ambush');
+      case 'ultimate':
+        return this.pickFromBank('ultimate');
+      case 'loot_epic':
+        return this.pickFromBank('loot_epic');
+      case 'storm':
+        return this.pickFromBank('storm');
+      case 'switch_focus':
+        return {
+          tag: 'CHUYỂN GÓC NHÌN',
+          text: `Đang theo sát bước chân ${name} hệ phái ${cls} cực kỳ hứa hẹn!`,
+        };
+      case 'kill_streak':
+        return {
+          tag: `CHUỖI ${count} MẠNG`,
+          text: `${killer} đang quá bay với ${count} mạng hạ gục liên tiếp không ai cản nổi!`,
+        };
+      case 'followed_killed':
+        return {
+          tag: 'ĐỔI NGÔI',
+          text: `${victim} đã gục ngã chuyển ngay camera sang kẻ chiến thắng ${killer}!`,
+        };
+      case 'winner':
+        return {
+          tag: 'TOP 1 VÕ LÂM',
+          text: `Chúc mừng ${name} lên ngôi vô địch Top 1 cực kỳ thuyết phục với ${count} mạng hạ gục!`,
+        };
+      default:
+        return null;
     }
-
-    if (type === 'switch_focus') {
-      const n = v.name ?? 'game thủ';
-      const cls = v.className ?? 'cao thủ';
-      return {
-        tag: 'GÓC MÁY MỚI',
-        text: pick([
-          `Chuyển góc máy sang ${n} hệ ${cls}, nhìn bước chạy là biết sắp có biến căng rồi đây!`,
-          `Đang soi kèo thanh niên ${n} cầm ${cls}, cùng xem pha xử lý tiếp theo có uy tín không nhé!`,
-        ]),
-      };
-    }
-
-    if (type === 'loot_epic') {
-      const n = v.name ?? 'game thủ';
-      const item = v.item ?? 'đồ xịn';
-      return {
-        tag: 'NHÂN PHẨM',
-        text: pick([
-          `Ối giời ơi nhân phẩm vô cực! ${n} vừa vớ ngay ${item}, pha này ai đụng vào là bốc hơi!`,
-          `${n} húp trọn ${item} cực thơm, đúng kiểu con cưng nhà phát hành rồi anh em ơi!`,
-        ]),
-      };
-    }
-
-    if (type === 'bush_chase') {
-      const n = v.name ?? 'game thủ';
-      return {
-        tag: 'CHÉM BỤI',
-        text: pick([
-          `Định núp bụi thoát thân à? ${n} nhớ dai lắm, lao thẳng vào bụi chém mò lôi cổ đối thủ ra đấm tiếp!`,
-          `${n} không tin vào phép màu tàng hình, phi thẳng vào bụi cỏ quét chiêu cực gắt!`,
-        ]),
-      };
-    }
-
-    if (type === 'multi_dodge') {
-      const n = v.name ?? 'game thủ';
-      const c = v.count ?? 2;
-      return {
-        tag: 'MÚA CỘT',
-        text: pick([
-          `Ối giời ơi! ${n} múa Né Chuẩn ${c} phát liên hoàn reset hồi chiêu, đối thủ cay lắm rồi!`,
-          `Bản năng vô cực là có thật! ${n} lướt bóng mờ né ${c} chiêu liên tiếp không sứt mẻ miếng nào!`,
-        ]),
-      };
-    }
-
-    if (type === 'clutch_parry') {
-      const n = v.name ?? 'game thủ';
-      return {
-        tag: 'LẬT KÈO',
-        text: pick([
-          `Còn đúng một giọt máu mà ${n} vẫn căn Parry chuẩn từng mili giây, lật kèo đi vào lòng đất!`,
-          `Máu chấm đỏ vẫn không hề nao núng, ${n} phản đòn cực cháy khiến đối thủ choáng váng!`,
-        ]),
-      };
-    }
-
-    if (type === 'parry_reflect') {
-      const n = v.name ?? 'game thủ';
-      return {
-        tag: 'PHẢN ĐẠN',
-        text: pick([
-          `${n} gạt ngược mũi tên bay thẳng về mặt xạ thủ, đúng kiểu gậy ông đập lưng ông!`,
-          `Pha phản đạn điểm 10 của ${n}! Bắn ai không bắn lại bắn ngay cao thủ Parry!`,
-        ]),
-      };
-    }
-
-    if (type === 'followed_killed') {
-      const k = v.killer ?? 'đối thủ';
-      const vic = v.victim ?? 'nhân vật';
-      return {
-        tag: 'ĐỔI NGÔI',
-        text: pick([
-          `Thôi xong! ${vic} đã bị ${k} tiễn lên bảng đếm số, ta chuyển camera theo chân ${k} luôn nhé!`,
-          `${k} kết liễu ${vic} quá gọn gàng! Góc máy lập tức khóa sang kẻ chiến thắng ${k}!`,
-        ]),
-      };
-    }
-
-    if (type === 'kill_ambush') {
-      const k = v.killer ?? 'cao thủ';
-      const vic = v.victim ?? 'đối thủ';
-      return {
-        tag: 'HẠ GỤC',
-        text: pick([
-          `${k} vừa tiễn ${vic} về nơi an nghỉ cực nhanh gọn, cộng thêm một mạng quá uy tín!`,
-          `Pha kết liễu không trượt phát nào! ${k} hạ gục ${vic} nhẹ như lông hồng!`,
-        ]),
-      };
-    }
-
-    if (type === 'kill_streak') {
-      const k = v.killer ?? 'cao thủ';
-      const c = v.count ?? 3;
-      return {
-        tag: 'CHUỖI HẠ GỤC',
-        text: `Báo động đỏ! ${k} đã gom ${c} mạng hạ gục rồi, ai gặp thanh niên này tốt nhất quay xe gấp!`,
-      };
-    }
-
-    if (type === 'ultimate') {
-      const n = v.name ?? 'game thủ';
-      const u = v.ult ?? 'Chiêu Cuối';
-      return {
-        tag: 'CHIÊU CUỐI',
-        text: pick([
-          `Bật mode hủy diệt! ${n} vừa tung ${u} sáng rực cả bầu trời, chạy ngay đi mấy cháu ơi!`,
-          `${n} xả tuyệt kỹ ${u} cực mãn nhãn! Đứng gần pha này chỉ có nước niệm chú về thành!`,
-        ]),
-      };
-    }
-
-    if (type === 'storm') {
-      const p = v.phase ?? 2;
-      return {
-        tag: 'VÒNG BO',
-        text: `Vòng bo số ${p} đang ép vào Lôi Đài Bát Quái, các anh tài chuẩn bị ra giữa sân đấm nhau!`,
-      };
-    }
-
-    if (type === 'winner') {
-      const n = v.name ?? 'nhà vô địch';
-      const c = v.count ?? 1;
-      return {
-        tag: 'TOP 1 VÔ ĐỊCH',
-        text: `Chúc mừng ${n} chính thức húp trọn Top 1 trên 60 cao thủ với ${c} mạng hạ gục, quá đẳng cấp!`,
-      };
-    }
-
-    return null;
   }
 }
 
-export const tiktokCaster = new NeuralTikTokCaster();
+export const tiktokCaster = new ZeroLatencyNeuralCaster();

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   BOT_COUNT,
   CLASS_CONFIGS,
@@ -103,9 +107,12 @@ function clamp(v: number, min: number, max: number): number {
 export class Arena3DEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
+  private heroFillLight: THREE.PointLight;
   private overlayCanvas: HTMLCanvasElement;
   private overlayCtx: CanvasRenderingContext2D;
 
@@ -233,10 +240,10 @@ export class Arena3DEngine {
     this.overlayCtx = this.overlayCanvas.getContext('2d')!;
     this.resizeOverlay();
 
-    // 3. Scene with Bright Golden-Hour Daylight Atmosphere
+    // 3. Scene with Moonlit Dark Fantasy / Naraka Wuxia Atmosphere
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x2b4159);
-    this.scene.fog = new THREE.FogExp2(0x2b4159, 0.00024);
+    this.scene.background = new THREE.Color(0x070d1a);
+    this.scene.fog = new THREE.FogExp2(0x070d1a, 0.00022);
 
     // 4. Perspective Camera (55-degree MOBA Top-Down)
     this.camera = new THREE.PerspectiveCamera(
@@ -246,11 +253,11 @@ export class Arena3DEngine {
       4800
     );
 
-    // 5. Daylight / Golden-Hour Lighting + Real Shadows
-    const hemiLight = new THREE.HemisphereLight(0xf0f7ff, 0x7c684e, 1.28);
+    // 5. Moonlit Indigo + Warm Rim Lighting + Real Shadows
+    const hemiLight = new THREE.HemisphereLight(0x8bb8ff, 0x2a1b36, 1.15);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
+    this.sunLight = new THREE.DirectionalLight(0xcce0ff, 1.85);
     this.sunLight.position.set(MAP_SIZE / 2 + 420, 760, MAP_SIZE / 2 + 320);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
@@ -265,6 +272,25 @@ export class Arena3DEngine {
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Warm golden rim fill light following the camera focus so hero armor gleams dramatically
+    this.heroFillLight = new THREE.PointLight(0xffb454, 480, 760, 1.4);
+    this.heroFillLight.position.set(MAP_SIZE / 2, 160, MAP_SIZE / 2);
+    this.scene.add(this.heroFillLight);
+
+    // 5B. Selective Glow Post-Processing (UnrealBloomPass for weapons, runes, lanterns & VFX!)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.52, // crisp vibrant glow strength
+      0.38, // tight halo radius
+      0.72  // selective threshold so only emissive weapons/runes/lanterns/VFX bloom!
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
@@ -299,6 +325,9 @@ export class Arena3DEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
     this.resizeOverlay();
   }
 
@@ -932,21 +961,41 @@ export class Arena3DEngine {
       });
     }
   }
-  private spawnRing3D(x: number, y: number, maxRadius: number, color: number, life = 300): void {
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 1, 24),
+  private spawnRing3D(x: number, y: number, maxRadius: number, color: number, life = 320): void {
+    // Double Concentric Shockwave Distortion Rings!
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1, 28),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
       })
     );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, 2.5, y);
-    mesh.scale.setScalar(10);
-    this.fxGroup.add(mesh);
-    this.rings3D.push({ mesh, maxRadius, life, maxLife: life });
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.set(x, 2.5, y);
+    outer.scale.setScalar(12);
+    this.fxGroup.add(outer);
+    this.rings3D.push({ mesh: outer, maxRadius, life, maxLife: life });
+
+    const inner = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.set(x, 3.2, y);
+    inner.scale.setScalar(8);
+    this.fxGroup.add(inner);
+    this.rings3D.push({ mesh: inner, maxRadius: maxRadius * 0.72, life: life * 0.8, maxLife: life * 0.8 });
   }
 
   private spawnSlash3D(
@@ -957,37 +1006,79 @@ export class Arena3DEngine {
     range: number,
     color: number
   ): void {
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(range * 0.55, range, 20, 1, -arcRad / 2, arcRad),
+    // Layer 1: Wide Glowing Elemental Sword-Qi Crescent (Additive Bloom!)
+    const outerMesh = new THREE.Mesh(
+      new THREE.RingGeometry(range * 0.42, range * 1.06, 24, 1, -arcRad / 2, arcRad),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
       })
     );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = -angle;
-    mesh.position.set(x, 19, y);
-    this.fxGroup.add(mesh);
-    this.slashes3D.push({ mesh, life: 190, maxLife: 190 });
+    outerMesh.rotation.x = -Math.PI / 2;
+    outerMesh.rotation.z = -angle;
+    outerMesh.position.set(x, 22, y);
+    this.fxGroup.add(outerMesh);
+    this.slashes3D.push({ mesh: outerMesh, life: 220, maxLife: 220 });
+
+    // Layer 2: White-Hot Razor Inner Core Ribbon
+    const innerMesh = new THREE.Mesh(
+      new THREE.RingGeometry(range * 0.78, range * 0.96, 20, 1, -arcRad * 0.42, arcRad * 0.84),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    innerMesh.rotation.x = -Math.PI / 2;
+    innerMesh.rotation.z = -angle;
+    innerMesh.position.set(x, 24, y);
+    this.fxGroup.add(innerMesh);
+    this.slashes3D.push({ mesh: innerMesh, life: 150, maxLife: 150 });
+
+    // Layer 3: Trailing Sword-Qi Sparks along the slash edge
+    const sparkMat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < 6; i++) {
+      const a = angle + (Math.random() - 0.5) * arcRad;
+      const r = range * (0.72 + Math.random() * 0.3);
+      const sp = new THREE.Mesh(this.sparkGeo, sparkMat);
+      sp.position.set(x + Math.cos(a) * r, 22, y + Math.sin(a) * r);
+      this.fxGroup.add(sp);
+      this.sparks3D.push({
+        mesh: sp,
+        vx: Math.cos(a) * 110,
+        vy: 80 + Math.random() * 90,
+        vz: Math.sin(a) * 110,
+        life: 240,
+        maxLife: 240,
+      });
+    }
   }
 
   private spawnParrySparks3D(x: number, y: number): void {
-    const mat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-    for (let i = 0; i < 14; i++) {
+    const goldMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const hotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const emberMat = new THREE.MeshBasicMaterial({ color: 0xff6b00 });
+    for (let i = 0; i < 42; i++) {
+      const mat = i % 3 === 0 ? hotMat : i % 3 === 1 ? goldMat : emberMat;
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
-      mesh.position.set(x, 22, y);
+      mesh.position.set(x, 26, y);
       const a = Math.random() * Math.PI * 2;
-      const spd = 140 + Math.random() * 240;
+      const spd = 150 + Math.random() * 340;
       this.fxGroup.add(mesh);
       this.sparks3D.push({
         mesh,
         vx: Math.cos(a) * spd,
-        vy: 140 + Math.random() * 190,
+        vy: 150 + Math.random() * 250,
         vz: Math.sin(a) * spd,
-        life: 380 + Math.random() * 160,
-        maxLife: 540,
+        life: 360 + Math.random() * 240,
+        maxLife: 600,
       });
     }
   }
@@ -1350,7 +1441,7 @@ export class Arena3DEngine {
 
     this.updateCamera(delta);
     this.update3DVisuals(delta, now * 0.001);
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
     this.render2DOverlay();
 
     this.hudEmitTimer += delta;
@@ -1881,7 +1972,7 @@ export class Arena3DEngine {
     }
 
     if (this.isFocusedCombat(defender.id, attacker.id)) {
-      this.hitStopTimer = 40; // 40ms dramatic Hit-Stop on focused Parry!
+      this.hitStopTimer = 35; // 40ms dramatic Hit-Stop on focused Parry!
       if (defender.hp / defender.maxHp < 0.25) {
         tiktokCaster.trigger('clutch_parry', { name: defender.name });
       } else if (defender.dodgeChain >= 2) {
@@ -2130,7 +2221,7 @@ export class Arena3DEngine {
             soundFX.playParry();
           }
           if (this.isFocusedCombat(target.id)) {
-            this.hitStopTimer = 40;
+            this.hitStopTimer = 35;
             tiktokCaster.trigger('parry_reflect', { name: target.name });
           }
           continue;
@@ -2292,6 +2383,7 @@ export class Arena3DEngine {
 
     this.sunLight.position.set(this.camX + 420, 760, this.camZ + 320);
     this.sunLight.target.position.set(this.camX, 0, this.camZ);
+    this.heroFillLight.position.set(this.camX, 165, this.camZ + 60);
   }
 
   private update3DVisuals(dtMs: number, nowSec: number): void {

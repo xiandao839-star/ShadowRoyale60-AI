@@ -242,7 +242,7 @@ export function App() {
             Xoay Ngang Điện Thoại (Landscape)
           </h2>
           <p className="mt-1.5 max-w-xs text-xs text-slate-400 leading-relaxed">
-            ShadowRoyale 60 AI v6.2 3D tối ưu màn hình ngang tràn viền 100% chuẩn MOBA & quay video TikTok.
+            ShadowRoyale 60 AI v7.0 3D (Đêm Trăng Huyền Ảo & UnrealBloom) tối ưu màn hình ngang tràn viền 100%.
           </p>
           <button
             type="button"

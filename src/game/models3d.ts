@@ -5,6 +5,10 @@ import { Fighter, FighterClassId } from './types';
 export interface FighterRig3D {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
   weaponPivot: THREE.Group;
   capeMesh: THREE.Mesh;
   pauldronL: THREE.Mesh;
@@ -22,7 +26,7 @@ export interface FighterRig3D {
   baseColor: number;
 }
 
-// Procedural Rotating Rune Circle Texture (Vòng hào quang pháp trận dưới chân)
+// Procedural Rotating Golden/Elemental Rune Circle Texture under feet
 function createRuneRingTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -42,7 +46,6 @@ function createRuneRingTexture(): THREE.CanvasTexture {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 8 Bagua rune ticks
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     ctx.beginPath();
@@ -55,377 +58,479 @@ function createRuneRingTexture(): THREE.CanvasTexture {
 
 const RUNE_TEX = createRuneRingTexture();
 
-// Shared reusable geometries for 60 FPS performance with 60 3D warriors
+// Elemental glow colors per weapon class (Fire, Ice, Lightning, Blood/Poison, Wind)
+const ELEMENTAL_GLOW: Record<FighterClassId, number> = {
+  sword: 0x38bdf8,      // Băng / Lôi Kiếm (Cyan-Ice)
+  assassin: 0xc026d3,   // Huyết / Độc Chủy (Neon Violet)
+  greatsword: 0xff5500, // Hỏa Diễm Trọng Đao (Molten Flame)
+  spear: 0xfacc15,      // Lôi Long Trường Thương (Golden Lightning)
+  archer: 0x10b981,     // Phong Linh Trường Cung (Emerald Wind)
+  tangmen: 0xf43f5e,    // Độc Hoa Thiết Phiến (Crimson Poison)
+};
+
+// Custom Sharp Tapered Blade Geometry (NO flat boxes!)
+function createSharpBladeGeometry(width: number, length: number, thickness: number): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(width * 0.5, length * 0.14);
+  shape.lineTo(width * 0.42, length * 0.82);
+  shape.lineTo(0, length);
+  shape.lineTo(-width * 0.42, length * 0.82);
+  shape.lineTo(-width * 0.5, length * 0.14);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.35,
+    bevelSize: width * 0.08,
+    bevelSegments: 1,
+  });
+  geo.rotateX(Math.PI / 2); // Point forward along +Z!
+  return geo;
+}
+
+// Shared reusable articulated geometries for crisp 60 FPS performance with 60 3D warriors
 const GEO = {
-  torso: new THREE.CylinderGeometry(10.5, 13.5, 22, 8),
-  belt: new THREE.CylinderGeometry(12.2, 12.2, 4.5, 8),
-  head: new THREE.SphereGeometry(8.5, 12, 10),
-  pauldron: new THREE.SphereGeometry(6.8, 10, 8),
-  cape: new THREE.BoxGeometry(17, 23, 2.2),
-  hand: new THREE.SphereGeometry(3.8, 8, 8),
-  hatCone: new THREE.ConeGeometry(16, 8.5, 14),
-  helmCrest: new THREE.BoxGeometry(4, 10, 14),
-  horn: new THREE.ConeGeometry(2.6, 9, 6),
-  hairBun: new THREE.SphereGeometry(4.2, 8, 8),
-  auraRing: new THREE.PlaneGeometry(52, 52),
-  focusRing: new THREE.RingGeometry(27, 31, 28),
-  telegraphCone: new THREE.CircleGeometry(1, 16, -Math.PI * 0.38, Math.PI * 0.76),
-  parryArc: new THREE.TorusGeometry(26, 2.4, 8, 20, Math.PI * 0.72),
-  hyperRing: new THREE.TorusGeometry(24, 2.2, 8, 24),
-  kimChungDome: new THREE.SphereGeometry(30, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
-  // Weapons (oversized stylized MOBA proportions!)
-  swordBlade: new THREE.BoxGeometry(3.2, 4.2, 48),
-  swordGuard: new THREE.BoxGeometry(15, 3.5, 3.5),
-  daggerBlade: new THREE.BoxGeometry(2.6, 3.2, 27),
-  greatswordBlade: new THREE.BoxGeometry(4.2, 10.5, 58),
-  spearShaft: new THREE.CylinderGeometry(1.7, 1.7, 74, 6),
-  spearTip: new THREE.ConeGeometry(4.6, 17, 6),
-  tassel: new THREE.SphereGeometry(3.6, 8, 8),
-  bowArc: new THREE.TorusGeometry(19, 2.2, 8, 18, Math.PI * 0.95),
-  fanBlade: new THREE.CylinderGeometry(18, 2, 2.2, 10, 1, false, -0.7, 1.4),
+  // Articulated Body Parts (Heroic V-taper MOBA proportions!)
+  chest: new THREE.CylinderGeometry(9.5, 6.2, 14, 6),
+  waist: new THREE.CylinderGeometry(6.4, 7.6, 5, 6),
+  tasset: new THREE.BoxGeometry(11, 8, 2.2),
+  legUpper: new THREE.BoxGeometry(4.2, 9, 4.6),
+  legBoot: new THREE.BoxGeometry(4.6, 8, 6.2),
+  armUpper: new THREE.BoxGeometry(3.6, 8.5, 3.8),
+  armBracer: new THREE.BoxGeometry(4.1, 7.5, 4.2),
+  pauldronSpike: new THREE.ConeGeometry(5.6, 11, 5),
+  head: new THREE.OctahedronGeometry(6.2, 2),
+  cape: new THREE.PlaneGeometry(16, 26, 2, 3),
+
+  // Headgear
+  hatCone: new THREE.ConeGeometry(16.5, 8.2, 12),
+  helmCrest: new THREE.ConeGeometry(3.2, 12, 4),
+  horn: new THREE.ConeGeometry(2.2, 9.5, 5),
+  hairBun: new THREE.OctahedronGeometry(3.8, 1),
+
+  // Ground VFX
+  auraRing: new THREE.PlaneGeometry(54, 54),
+  focusRing: new THREE.RingGeometry(28, 32, 28),
+  telegraphCone: new THREE.CircleGeometry(1, 18, -Math.PI * 0.38, Math.PI * 0.76),
+  parryArc: new THREE.TorusGeometry(28, 2.6, 8, 22, Math.PI * 0.78),
+  hyperRing: new THREE.TorusGeometry(26, 2.4, 8, 24),
+  kimChungDome: new THREE.SphereGeometry(32, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
+
+  // Sharp Sculpted Oversized Elemental Weapons!
+  swordBlade: createSharpBladeGeometry(5.2, 52, 1.4),
+  swordCore: createSharpBladeGeometry(2.4, 48, 2.0),
+  swordGuard: new THREE.BoxGeometry(16, 3.2, 3.6),
+  daggerBlade: createSharpBladeGeometry(3.8, 30, 1.2),
+  greatswordBlade: createSharpBladeGeometry(11.5, 64, 2.2),
+  greatswordCore: createSharpBladeGeometry(5.2, 58, 3.0),
+  spearShaft: new THREE.CylinderGeometry(1.5, 1.8, 78, 6),
+  spearTip: createSharpBladeGeometry(6.4, 22, 1.8),
+  bowArc: new THREE.TorusGeometry(20, 2.0, 6, 18, Math.PI * 0.96),
+  fanBlade: new THREE.CylinderGeometry(20, 2.5, 2.0, 9, 1, false, -0.78, 1.56),
 };
 
 export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const cfg = CLASS_CONFIGS[classId];
+  const elemColor = ELEMENTAL_GLOW[classId];
+
   const root = new THREE.Group();
-  root.scale.setScalar(1.58); // 1.6x Heroic MOBA Scale!
+  root.scale.setScalar(1.62); // Heroic MOBA / Naraka scale!
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
   const bodyMat = new THREE.MeshStandardMaterial({
     color: cfg.color,
-    roughness: 0.45,
-    metalness: 0.25,
+    roughness: 0.42,
+    metalness: 0.32,
   });
 
-  const robeDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.65,
-    metalness: 0.15,
+  const darkUnderMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.68,
+    metalness: 0.25,
   });
 
   const armorMat = new THREE.MeshStandardMaterial({
     color: RARITY_CONFIGS.common.color,
-    roughness: 0.3,
-    metalness: 0.65,
+    roughness: 0.26,
+    metalness: 0.78,
   });
 
   const weaponMat = new THREE.MeshStandardMaterial({
     color: RARITY_CONFIGS.common.color,
-    emissive: RARITY_CONFIGS.common.color,
-    emissiveIntensity: 0.32,
-    roughness: 0.2,
-    metalness: 0.8,
+    emissive: elemColor,
+    emissiveIntensity: 0.9,
+    roughness: 0.16,
+    metalness: 0.88,
+  });
+
+  const elemAuraMat = new THREE.MeshBasicMaterial({
+    color: elemColor,
+    transparent: true,
+    opacity: 0.92,
   });
 
   const skinMat = new THREE.MeshStandardMaterial({
     color: 0xfde68a,
-    roughness: 0.6,
+    roughness: 0.58,
   });
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xfbbf24,
-    roughness: 0.25,
-    metalness: 0.85,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
+    metalness: 0.9,
   });
 
-  // 1. Torso & Martial Belt
-  const torso = new THREE.Mesh(GEO.torso, bodyMat);
-  torso.position.y = 14;
-  torso.castShadow = true;
-  torso.receiveShadow = true;
-  bodyGroup.add(torso);
+  // === 1. ARTICULATED LEGS (HIP PIVOT -> THIGH + ARMORED BOOT) ===
+  const buildLeg = (side: -1 | 1): THREE.Group => {
+    const hip = new THREE.Group();
+    hip.position.set(side * 4.4, 15, 0);
 
-  const belt = new THREE.Mesh(GEO.belt, goldMat);
-  belt.position.y = 10.5;
+    const thigh = new THREE.Mesh(GEO.legUpper, darkUnderMat);
+    thigh.position.y = -4.5;
+    thigh.castShadow = true;
+    hip.add(thigh);
+
+    const boot = new THREE.Mesh(GEO.legBoot, armorMat);
+    boot.position.set(0, -11.5, 0.8);
+    boot.castShadow = true;
+    hip.add(boot);
+
+    bodyGroup.add(hip);
+    return hip;
+  };
+  const legL = buildLeg(-1);
+  const legR = buildLeg(1);
+
+  // === 2. SCULPTED V-TAPER ARMORED TORSO & WAIST TASSETS ===
+  const waist = new THREE.Mesh(GEO.waist, darkUnderMat);
+  waist.position.y = 17;
+  bodyGroup.add(waist);
+
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(14, 3, 10), goldMat);
+  belt.position.y = 16.5;
   bodyGroup.add(belt);
 
-  // 2. Layered Armored Pauldrons (Shoulders)
-  const pauldronL = new THREE.Mesh(GEO.pauldron, armorMat);
-  pauldronL.position.set(-12.5, 22, 0);
-  pauldronL.scale.set(1.15, 0.85, 1.05);
+  // Front & back martial waist tassets
+  const frontTasset = new THREE.Mesh(GEO.tasset, bodyMat);
+  frontTasset.position.set(0, 12.5, 5.2);
+  frontTasset.rotation.x = -0.18;
+  bodyGroup.add(frontTasset);
+
+  const chest = new THREE.Mesh(GEO.chest, bodyMat);
+  chest.position.y = 25.5;
+  chest.scale.set(1.12, 1, 0.78);
+  chest.castShadow = true;
+  bodyGroup.add(chest);
+
+  // Glowing Elemental Chest Crest
+  const crestCore = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), elemAuraMat);
+  crestCore.position.set(0, 26.5, 7.2);
+  bodyGroup.add(crestCore);
+
+  // === 3. SHARP SPIKED SHOULDER PAULDRONS ===
+  const pauldronL = new THREE.Mesh(GEO.pauldronSpike, armorMat);
+  pauldronL.position.set(-11.5, 31.5, 0);
+  pauldronL.rotation.z = 0.82;
   pauldronL.castShadow = true;
   bodyGroup.add(pauldronL);
 
-  const pauldronR = new THREE.Mesh(GEO.pauldron, armorMat);
-  pauldronR.position.set(12.5, 22, 0);
-  pauldronR.scale.set(1.15, 0.85, 1.05);
+  const pauldronR = new THREE.Mesh(GEO.pauldronSpike, armorMat);
+  pauldronR.position.set(11.5, 31.5, 0);
+  pauldronR.rotation.z = -0.82;
   pauldronR.castShadow = true;
   bodyGroup.add(pauldronR);
 
-  // 3. Flowing 3D Cape behind back (-Z is backward, +Z is forward facing)
+  // === 4. FLOWING DYNAMIC CAPE ===
   const capeMat = new THREE.MeshStandardMaterial({
     color: cfg.cloakColor,
-    roughness: 0.7,
+    emissive: cfg.cloakColor,
+    emissiveIntensity: 0.12,
+    roughness: 0.65,
     side: THREE.DoubleSide,
   });
   const capeMesh = new THREE.Mesh(GEO.cape, capeMat);
-  capeMesh.position.set(0, 15, -13);
-  capeMesh.rotation.x = 0.28;
+  capeMesh.position.set(0, 19, -9.5);
+  capeMesh.rotation.x = 0.34;
   capeMesh.castShadow = true;
   bodyGroup.add(capeMesh);
 
-  // 4. Head & Class-Specific 3D Wuxia Headgear
-  const head = new THREE.Mesh(GEO.head, classId === 'assassin' ? robeDarkMat : skinMat);
-  head.position.set(0, 31, 0);
+  // === 5. ARTICULATED ARMS (LEFT OFF-HAND & RIGHT WEAPON ARM) ===
+  const armL = new THREE.Group();
+  armL.position.set(-10.2, 30, 0);
+  const armLUpper = new THREE.Mesh(GEO.armUpper, darkUnderMat);
+  armLUpper.position.y = -4;
+  armL.add(armLUpper);
+  const armLBracer = new THREE.Mesh(GEO.armBracer, armorMat);
+  armLBracer.position.set(0, -10.5, 1.5);
+  armLBracer.rotation.x = -0.3;
+  armL.add(armLBracer);
+  bodyGroup.add(armL);
+
+  const armR = new THREE.Group();
+  armR.position.set(10.2, 30, 0);
+  const armRUpper = new THREE.Mesh(GEO.armUpper, darkUnderMat);
+  armRUpper.position.y = -4;
+  armR.add(armRUpper);
+  const armRBracer = new THREE.Mesh(GEO.armBracer, armorMat);
+  armRBracer.position.set(0, -10.5, 2.2);
+  armRBracer.rotation.x = -0.5;
+  armR.add(armRBracer);
+  bodyGroup.add(armR);
+
+  // === 6. HEROIC HEAD & CLASS HEADGEAR ===
+  const head = new THREE.Mesh(GEO.head, classId === 'assassin' ? darkUnderMat : skinMat);
+  head.position.set(0, 38, 0);
   head.castShadow = true;
   bodyGroup.add(head);
 
   if (classId === 'spear') {
-    // Iconic 3D Conical Bamboo Martial Hat (Đấu Lạp / Nón lá võ hiệp!)
-    const hatMat = new THREE.MeshStandardMaterial({
-      color: 0xd9b36c,
-      roughness: 0.75,
-    });
-    const hat = new THREE.Mesh(GEO.hatCone, hatMat);
-    hat.position.set(0, 38, 0);
+    const hat = new THREE.Mesh(
+      GEO.hatCone,
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.4 })
+    );
+    hat.position.set(0, 44.5, 0);
     hat.castShadow = true;
     bodyGroup.add(hat);
-    const hatPeak = new THREE.Mesh(GEO.tassel, goldMat);
-    hatPeak.position.set(0, 42.5, 0);
-    hatPeak.scale.setScalar(0.65);
-    bodyGroup.add(hatPeak);
+    const hatTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(16.2, 0.9, 6, 16),
+      goldMat
+    );
+    hatTrim.rotation.x = Math.PI / 2;
+    hatTrim.position.set(0, 40.6, 0);
+    bodyGroup.add(hatTrim);
   } else if (classId === 'greatsword') {
-    // Iron Horned War Helm
     const helm = new THREE.Mesh(GEO.head, armorMat);
-    helm.position.set(0, 32, 0);
-    helm.scale.setScalar(1.08);
+    helm.position.set(0, 38.5, 0);
+    helm.scale.setScalar(1.12);
     bodyGroup.add(helm);
-    const crest = new THREE.Mesh(GEO.helmCrest, bodyMat);
-    crest.position.set(0, 40, -1);
+    const crest = new THREE.Mesh(GEO.helmCrest, elemAuraMat);
+    crest.position.set(0, 47, -1);
     bodyGroup.add(crest);
     const hornL = new THREE.Mesh(GEO.horn, goldMat);
-    hornL.position.set(-9, 38, 2);
+    hornL.position.set(-7.5, 44, 2);
     hornL.rotation.z = 0.65;
     bodyGroup.add(hornL);
     const hornR = new THREE.Mesh(GEO.horn, goldMat);
-    hornR.position.set(9, 38, 2);
+    hornR.position.set(7.5, 44, 2);
     hornR.rotation.z = -0.65;
     bodyGroup.add(hornR);
   } else if (classId === 'assassin') {
-    // Shadow Hood + Glowing Violet Eyes
     const hood = new THREE.Mesh(GEO.head, capeMat);
-    hood.position.set(0, 32, -1);
-    hood.scale.set(1.12, 1.12, 1.15);
+    hood.position.set(0, 38.5, -1);
+    hood.scale.set(1.16, 1.14, 1.18);
     bodyGroup.add(hood);
-    const visorMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(9, 2.2, 2), visorMat);
-    visor.position.set(0, 31.5, 8);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(8, 2.0, 2), elemAuraMat);
+    visor.position.set(0, 38.2, 6.2);
     bodyGroup.add(visor);
   } else if (classId === 'archer') {
-    // Forest Ranger Hood + Quiver on back
     const hood = new THREE.Mesh(GEO.head, capeMat);
-    hood.position.set(0, 32, -1.5);
-    hood.scale.set(1.12, 1.08, 1.15);
+    hood.position.set(0, 38.5, -1.2);
+    hood.scale.set(1.15, 1.1, 1.18);
     bodyGroup.add(hood);
     const quiver = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 2.8, 16, 8),
-      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+      new THREE.CylinderGeometry(2.8, 2.4, 18, 6),
+      new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.8 })
     );
-    quiver.position.set(6, 20, -11);
+    quiver.position.set(5, 25, -9.5);
     quiver.rotation.z = -0.35;
     bodyGroup.add(quiver);
   } else if (classId === 'tangmen') {
-    // Tangmen Crimson-Gold Hairpin Crown
-    const hair = new THREE.Mesh(GEO.head, robeDarkMat);
-    hair.position.set(0, 32.5, -1);
-    hair.scale.setScalar(1.04);
+    const hair = new THREE.Mesh(GEO.head, darkUnderMat);
+    hair.position.set(0, 39, -0.8);
+    hair.scale.setScalar(1.06);
     bodyGroup.add(hair);
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 22, 6), goldMat);
-    pin.position.set(0, 38, -2);
-    pin.rotation.z = Math.PI / 2;
-    bodyGroup.add(pin);
+    const crown = new THREE.Mesh(new THREE.OctahedronGeometry(4.2, 0), elemAuraMat);
+    crown.position.set(0, 45.5, -1);
+    bodyGroup.add(crown);
   } else {
-    // Kiếm Khách: Dark Hair Topknot + Glowing Cyan Headband
-    const hair = new THREE.Mesh(GEO.head, robeDarkMat);
-    hair.position.set(0, 32.5, -0.5);
-    hair.scale.setScalar(1.03);
+    const hair = new THREE.Mesh(GEO.head, darkUnderMat);
+    hair.position.set(0, 39, -0.5);
+    hair.scale.setScalar(1.05);
     bodyGroup.add(hair);
-    const bun = new THREE.Mesh(GEO.hairBun, robeDarkMat);
-    bun.position.set(0, 40.5, -2);
+    const bun = new THREE.Mesh(GEO.hairBun, darkUnderMat);
+    bun.position.set(0, 46, -1.5);
     bodyGroup.add(bun);
-    const band = new THREE.Mesh(
-      new THREE.TorusGeometry(8.8, 1.4, 6, 16),
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
-    );
-    band.position.set(0, 34, 0);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.2, 6, 16), elemAuraMat);
     band.rotation.x = Math.PI / 2;
+    band.position.set(0, 40.5, 0);
     bodyGroup.add(band);
   }
 
-  // 5. Weapon Pivot Group (Oversized Stylized 3D Weapons!)
+  // === 7. OVERSIZED SHARP ELEMENTAL WEAPONS (ATTACHED TO WEAPON PIVOT) ===
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0, 18, 0);
+  weaponPivot.position.set(0, 22, 2);
   bodyGroup.add(weaponPivot);
-
   const weaponGlowMeshes: THREE.Mesh[] = [];
 
   if (classId === 'sword') {
-    const rHand = new THREE.Mesh(GEO.hand, skinMat);
-    rHand.position.set(13, 0, 12);
-    weaponPivot.add(rHand);
-    const guard = new THREE.Mesh(GEO.swordGuard, goldMat);
-    guard.position.set(13, 0, 16);
-    weaponPivot.add(guard);
+    const hilt = new THREE.Mesh(GEO.swordGuard, goldMat);
+    hilt.position.set(11, 0, 8);
+    weaponPivot.add(hilt);
     const blade = new THREE.Mesh(GEO.swordBlade, weaponMat);
-    blade.position.set(13, 0, 41);
+    blade.position.set(11, 0, 9);
     blade.castShadow = true;
     weaponPivot.add(blade);
+    const core = new THREE.Mesh(GEO.swordCore, elemAuraMat);
+    core.position.set(11, 0.3, 10);
+    weaponPivot.add(core);
     weaponGlowMeshes.push(blade);
   } else if (classId === 'assassin') {
-    const rHand = new THREE.Mesh(GEO.hand, skinMat);
-    rHand.position.set(13, 0, 12);
-    weaponPivot.add(rHand);
-    const lHand = new THREE.Mesh(GEO.hand, skinMat);
-    lHand.position.set(-13, 0, 12);
-    weaponPivot.add(lHand);
-    const d1 = new THREE.Mesh(GEO.daggerBlade, weaponMat);
-    d1.position.set(14, 0, 26);
-    d1.castShadow = true;
-    weaponPivot.add(d1);
-    const d2 = new THREE.Mesh(GEO.daggerBlade, weaponMat);
-    d2.position.set(-14, 0, 26);
-    d2.castShadow = true;
-    weaponPivot.add(d2);
-    weaponGlowMeshes.push(d1, d2);
+    const bladeR = new THREE.Mesh(GEO.daggerBlade, weaponMat);
+    bladeR.position.set(12, 0, 6);
+    bladeR.rotation.y = 0.18;
+    weaponPivot.add(bladeR);
+    const bladeL = new THREE.Mesh(GEO.daggerBlade, weaponMat);
+    bladeL.position.set(-12, 0, 6);
+    bladeL.rotation.y = -0.18;
+    weaponPivot.add(bladeL);
+    weaponGlowMeshes.push(bladeR, bladeL);
   } else if (classId === 'greatsword') {
-    const rHand = new THREE.Mesh(GEO.hand, skinMat);
-    rHand.position.set(14, 0, 12);
-    weaponPivot.add(rHand);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, 5), goldMat);
+    guard.position.set(13, 2, 7);
+    weaponPivot.add(guard);
     const blade = new THREE.Mesh(GEO.greatswordBlade, weaponMat);
-    blade.position.set(14, 2, 43);
+    blade.position.set(13, 2, 8);
     blade.castShadow = true;
     weaponPivot.add(blade);
+    const flameCore = new THREE.Mesh(GEO.greatswordCore, elemAuraMat);
+    flameCore.position.set(13, 2.5, 10);
+    weaponPivot.add(flameCore);
     weaponGlowMeshes.push(blade);
   } else if (classId === 'spear') {
-    const rHand = new THREE.Mesh(GEO.hand, skinMat);
-    rHand.position.set(13, 0, 10);
-    weaponPivot.add(rHand);
-    const shaft = new THREE.Mesh(
-      GEO.spearShaft,
-      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
-    );
+    const shaft = new THREE.Mesh(GEO.spearShaft, goldMat);
     shaft.rotation.x = Math.PI / 2;
-    shaft.position.set(13, 0, 24);
-    shaft.castShadow = true;
+    shaft.position.set(12, 0, 14);
     weaponPivot.add(shaft);
-    const tassel = new THREE.Mesh(
-      GEO.tassel,
-      new THREE.MeshBasicMaterial({ color: 0xef4444 })
-    );
-    tassel.position.set(13, 0, 56);
-    weaponPivot.add(tassel);
     const tip = new THREE.Mesh(GEO.spearTip, weaponMat);
-    tip.rotation.x = Math.PI / 2;
-    tip.position.set(13, 0, 66);
-    tip.castShadow = true;
+    tip.position.set(12, 0, 52);
     weaponPivot.add(tip);
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(4.2, 1.1, 6, 12), elemAuraMat);
+    coil.position.set(12, 0, 51);
+    weaponPivot.add(coil);
     weaponGlowMeshes.push(tip);
   } else if (classId === 'archer') {
     const bow = new THREE.Mesh(GEO.bowArc, weaponMat);
-    bow.position.set(0, 2, 16);
     bow.rotation.x = Math.PI / 2;
-    bow.rotation.z = -Math.PI / 2;
-    bow.castShadow = true;
+    bow.rotation.z = -Math.PI * 0.48;
+    bow.position.set(11, 3, 12);
     weaponPivot.add(bow);
+    const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 34, 5), elemAuraMat);
+    energyArrow.rotation.x = Math.PI / 2;
+    energyArrow.position.set(11, 3, 20);
+    weaponPivot.add(energyArrow);
     weaponGlowMeshes.push(bow);
-  } else if (classId === 'tangmen') {
-    const rHand = new THREE.Mesh(GEO.hand, skinMat);
-    rHand.position.set(13, 0, 12);
-    weaponPivot.add(rHand);
+  } else {
     const fan = new THREE.Mesh(GEO.fanBlade, weaponMat);
-    fan.position.set(13, 1, 20);
-    fan.castShadow = true;
+    fan.position.set(12, 1, 14);
+    fan.rotation.y = Math.PI / 2;
     weaponPivot.add(fan);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(19.5, 1.2, 6, 12, 1.56), elemAuraMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(12, 1.5, 14);
+    weaponPivot.add(rim);
     weaponGlowMeshes.push(fan);
   }
 
-  // 6. Ground Rotating Magical Rune Circle (Vòng pháp trận xoay nhẹ)
+  // === 8. GROUND RUNE AURA, FOCUS RING, TELEGRAPH CONE & COMBAT SHIELDS ===
   const auraRing = new THREE.Mesh(
     GEO.auraRing,
     new THREE.MeshBasicMaterial({
       map: RUNE_TEX,
-      color: RARITY_CONFIGS.common.color,
+      color: elemColor,
       transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
+      opacity: 0.65,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
     })
   );
   auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.7;
+  auraRing.position.y = 0.9;
   root.add(auraRing);
 
-  // 6b. Ground Attack Telegraph Cone (Vùng chỉ báo chiêu thức phát sáng trên mặt đất)
-  const telegraphMesh = new THREE.Mesh(
-    GEO.telegraphCone,
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.35,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-  telegraphMesh.rotation.x = -Math.PI / 2;
-  telegraphMesh.position.y = 1.0;
-  telegraphMesh.visible = false;
-  root.add(telegraphMesh);
-
-  // 7. Focus Selection Ring
   const focusRing = new THREE.Mesh(
     GEO.focusRing,
     new THREE.MeshBasicMaterial({
       color: 0xfacc15,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.95,
       side: THREE.DoubleSide,
     })
   );
   focusRing.rotation.x = -Math.PI / 2;
-  focusRing.position.y = 1.2;
+  focusRing.position.y = 1.25;
   focusRing.visible = false;
   root.add(focusRing);
 
-  // 8. Parry Stance Golden Guard Arc
+  const telegraphMesh = new THREE.Mesh(
+    GEO.telegraphCone,
+    new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  telegraphMesh.rotation.x = -Math.PI / 2;
+  telegraphMesh.position.y = 1.35;
+  telegraphMesh.visible = false;
+  root.add(telegraphMesh);
+
   const parryArc = new THREE.Mesh(
     GEO.parryArc,
-    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+    new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+    })
   );
   parryArc.rotation.x = Math.PI / 2;
-  parryArc.rotation.z = Math.PI * 0.14;
-  parryArc.position.y = 19;
+  parryArc.rotation.z = -Math.PI * 0.38;
+  parryArc.position.y = 22;
   parryArc.visible = false;
   bodyGroup.add(parryArc);
 
-  // 9. Hyper-Armor (Bá Thể) Fiery Golden Ring
   const hyperRing = new THREE.Mesh(
     GEO.hyperRing,
-    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 })
+    new THREE.MeshBasicMaterial({
+      color: 0xff5500,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+    })
   );
   hyperRing.rotation.x = Math.PI / 2;
-  hyperRing.position.y = 15;
+  hyperRing.position.y = 18;
   hyperRing.visible = false;
-  root.add(hyperRing);
+  bodyGroup.add(hyperRing);
 
-  // 10. Hộ Thể Kim Chung Golden Invulnerable Bell Dome
   const kimChungDome = new THREE.Mesh(
     GEO.kimChungDome,
     new THREE.MeshBasicMaterial({
       color: 0xfbbf24,
       transparent: true,
-      opacity: 0.34,
-      side: THREE.DoubleSide,
-      wireframe: false,
+      opacity: 0.4,
+      wireframe: true,
     })
   );
-  kimChungDome.position.y = 4;
+  kimChungDome.position.y = 6;
   kimChungDome.visible = false;
   root.add(kimChungDome);
 
   return {
     root,
     bodyGroup,
+    legL,
+    legR,
+    armL,
+    armR,
     weaponPivot,
     capeMesh,
     pauldronL,
@@ -445,7 +550,10 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
 }
 
 /**
- * Sync 3D Warrior Rig position, facing, procedural 3D weapon swing, cape flutter & VFX
+ * Updates articulated multi-jointed 3D warrior animation every frame:
+ * - True striding legs (legL / legR) & counter-swinging off-hand arm (armL)
+ * - Billowing dynamic cape & rotating rune circle under feet
+ * - Dramatic weapon wind-up, slash swing & ground attack telegraph cone
  */
 export function updateFighterRig3D(
   rig: FighterRig3D,
@@ -459,108 +567,102 @@ export function updateFighterRig3D(
   rig.root.position.set(f.x, 0, f.y);
   rig.bodyGroup.rotation.y = Math.PI / 2 - f.facing;
 
-  const isTransparent = f.stealthAlpha < 0.95;
-  rig.bodyMat.transparent = isTransparent;
-  rig.bodyMat.opacity = f.stealthAlpha;
-  rig.armorMat.transparent = isTransparent;
-  rig.armorMat.opacity = f.stealthAlpha;
+  // Dynamic leg striding & arm swinging while running!
+  const speed = Math.hypot(f.vx, f.vy);
+  const isMoving = speed > 18 || f.dashTimer > 0;
+  const stride = isMoving ? Math.sin(f.walkPhase * 1.4) * 0.72 : 0;
 
-  if (f.hitFlashTimer > 0) {
-    rig.bodyMat.color.setHex(0xffffff);
-  } else if (f.parryFlashTimer > 0) {
-    rig.bodyMat.color.setHex(0xfacc15);
-  } else if (f.corroded) {
-    rig.bodyMat.color.setHex(0xb91c1c);
-  } else {
-    rig.bodyMat.color.setHex(rig.baseColor);
-  }
+  rig.legL.rotation.x = stride;
+  rig.legR.rotation.x = -stride;
+  rig.armL.rotation.x = -stride * 0.85;
+  rig.bodyGroup.position.y = isMoving ? Math.abs(Math.sin(f.walkPhase * 1.4)) * 2.6 : Math.sin(nowSec * 3.5 + f.id) * 0.6;
+  rig.bodyGroup.rotation.x = f.dashTimer > 0 ? 0.36 : isMoving ? 0.14 : 0;
 
+  // Flowing Cape billows more dramatically when running or dashing
+  rig.capeMesh.rotation.x =
+    (f.dashTimer > 0 ? 0.85 : isMoving ? 0.56 : 0.32) + Math.sin(nowSec * 9 + f.id) * 0.12;
+
+  // Rotating Rune Circle under feet
+  rig.auraRing.rotation.z = nowSec * 1.2 + f.id;
+
+  // Update Weapon & Armor Rarity Glow (5 tiers: White -> Blue -> Purple -> Gold -> Red!)
   const wCfg = RARITY_CONFIGS[f.weaponRarity];
   const aCfg = RARITY_CONFIGS[f.armorRarity];
+  const elemCol = ELEMENTAL_GLOW[f.classId];
   rig.weaponMat.color.setHex(wCfg.color);
-  rig.weaponMat.emissive.setHex(wCfg.color);
-  rig.weaponMat.emissiveIntensity = 0.28 + wCfg.tier * 0.16;
+  rig.weaponMat.emissive.setHex(wCfg.tier >= 4 ? wCfg.color : elemCol);
+  rig.weaponMat.emissiveIntensity = 0.65 + wCfg.tier * 0.28;
   rig.armorMat.color.setHex(aCfg.color);
 
-  // Rotating Magical Rune Ring under feet
-  const auraMat = rig.auraRing.material as THREE.MeshBasicMaterial;
-  auraMat.color.setHex(wCfg.tier >= aCfg.tier ? wCfg.color : aCfg.color);
-  auraMat.opacity = wCfg.tier >= 2 ? 0.45 + Math.sin(nowSec * 3.5 + f.id) * 0.14 : 0.2;
-  rig.auraRing.rotation.z = nowSec * 0.95 + f.id;
-
-  // Ground Attack Telegraph Cone during Startup!
-  if (f.attack && f.attack.phase === 'startup') {
-    rig.telegraphMesh.visible = true;
-    const progress = f.attack.timer / Math.max(1, f.attack.startupMs);
-    const rScale = Math.min(140, f.attack.range) / 1.58;
-    rig.telegraphMesh.scale.set(rScale, rScale, 1);
-    rig.telegraphMesh.rotation.z = -f.attack.angle;
-    const tMat = rig.telegraphMesh.material as THREE.MeshBasicMaterial;
-    tMat.color.setHex(
-      f.attack.hyperArmor ? 0xf97316 : f.attack.kind !== 'light' ? 0xf43f5e : 0x38bdf8
-    );
-    tMat.opacity = 0.18 + progress * 0.34;
+  // Hit flash / Parry flash / Stagger visual
+  if (f.hitFlashTimer > 0) {
+    rig.bodyMat.color.setHex(0xffffff);
+    rig.bodyMat.emissive.setHex(0xf43f5e);
+    rig.bodyMat.emissiveIntensity = 1.2;
+  } else if (f.parryFlashTimer > 0) {
+    rig.bodyMat.color.setHex(0xfef08a);
+    rig.bodyMat.emissive.setHex(0xfacc15);
+    rig.bodyMat.emissiveIntensity = 1.4;
+  } else if (f.staggerTimer > 0) {
+    rig.bodyMat.color.setHex(0x94a3b8);
+    rig.bodyMat.emissive.setHex(0x000000);
+    rig.bodyMat.emissiveIntensity = 0;
   } else {
+    rig.bodyMat.color.setHex(rig.baseColor);
+    rig.bodyMat.emissive.setHex(0x000000);
+    rig.bodyMat.emissiveIntensity = 0;
+  }
+
+  // Stealth transparency in bushes
+  const alpha = f.stealthAlpha;
+  rig.bodyMat.transparent = alpha < 0.98;
+  rig.bodyMat.opacity = alpha;
+
+  // Weapon Swing + Right Arm Animation + Ground Telegraph Cone!
+  if (f.attack) {
+    const atk = f.attack;
+    if (atk.phase === 'startup') {
+      const p = Math.min(1, atk.timer / Math.max(1, atk.startupMs));
+      rig.weaponPivot.rotation.y = -atk.swingDir * (0.65 + p * 0.8);
+      rig.weaponPivot.rotation.x = -0.35 * p;
+      rig.armR.rotation.x = -0.95 * p;
+      rig.telegraphMesh.visible = true;
+      rig.telegraphMesh.rotation.z = Math.PI / 2 - atk.angle;
+      const sc = Math.max(36, Math.min(atk.range, 160)) / 1.62;
+      rig.telegraphMesh.scale.set(sc, sc, 1);
+      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).color.setHex(
+        atk.hyperArmor ? 0xff5500 : 0xf43f5e
+      );
+      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.28 + p * 0.32;
+    } else if (atk.phase === 'active') {
+      const p = Math.min(1, atk.timer / Math.max(1, atk.activeMs));
+      rig.weaponPivot.rotation.y = atk.swingDir * (-1.45 + p * 2.95);
+      rig.weaponPivot.rotation.x = 0.22;
+      rig.armR.rotation.x = -1.2 + p * 1.4;
+      rig.telegraphMesh.visible = false;
+    } else {
+      rig.weaponPivot.rotation.y *= 0.8;
+      rig.weaponPivot.rotation.x *= 0.8;
+      rig.armR.rotation.x *= 0.8;
+      rig.telegraphMesh.visible = false;
+    }
+  } else {
+    rig.weaponPivot.rotation.y = Math.sin(nowSec * 3.2 + f.id) * 0.08;
+    rig.weaponPivot.rotation.x = 0;
+    rig.armR.rotation.x = stride * 0.65;
     rig.telegraphMesh.visible = false;
   }
 
-  // Focus Ring
+  // Combat Aura States
   rig.focusRing.visible = isFocused;
   if (isFocused) {
+    rig.focusRing.rotation.z = nowSec * 2.4;
     (rig.focusRing.material as THREE.MeshBasicMaterial).color.setHex(
       f.isPlayer ? 0x38bdf8 : 0xfacc15
     );
-    const s = 1 + Math.sin(nowSec * 5) * 0.06;
-    rig.focusRing.scale.set(s, s, 1);
   }
-
-  // Flowing 3D Cape flutter
-  const speed = Math.hypot(f.vx, f.vy);
-  rig.capeMesh.rotation.x = 0.22 + (speed > 20 ? 0.48 : 0) + Math.sin(f.walkPhase * 2.2) * 0.12;
-  rig.bodyGroup.position.y = speed > 20 ? Math.abs(Math.sin(f.walkPhase * 2.2)) * 2.2 : 0;
-
-  // Procedural 3D Weapon Swing
-  const atk = f.attack;
-  if (!atk) {
-    rig.weaponPivot.rotation.y *= 0.78;
-    rig.weaponPivot.position.z *= 0.78;
-  } else {
-    const dir = atk.swingDir;
-    const halfArc = Math.min(atk.arcRad * 0.55, 1.35);
-    if (atk.phase === 'startup') {
-      const t = Math.min(1, atk.timer / Math.max(1, atk.startupMs));
-      if (f.classId === 'spear' || f.classId === 'archer') {
-        rig.weaponPivot.position.z = -12 * t;
-        rig.weaponPivot.rotation.y = 0;
-      } else {
-        rig.weaponPivot.rotation.y = halfArc * dir * t;
-        rig.weaponPivot.position.z = -4 * t;
-      }
-    } else if (atk.phase === 'active') {
-      const t = Math.min(1, atk.timer / Math.max(1, atk.activeMs));
-      if (f.classId === 'spear') {
-        rig.weaponPivot.position.z = Math.sin(t * Math.PI) * 30;
-      } else if (atk.arcRad >= Math.PI * 1.9) {
-        rig.weaponPivot.rotation.y = (-Math.PI + t * Math.PI * 2.2) * dir;
-      } else if (f.classId !== 'archer') {
-        rig.weaponPivot.rotation.y = (halfArc - t * halfArc * 2.2) * dir;
-        rig.weaponPivot.position.z = 6;
-      }
-    } else {
-      const t = Math.min(1, atk.timer / Math.max(1, atk.recoveryMs));
-      rig.weaponPivot.rotation.y *= 1 - t * 0.25;
-      rig.weaponPivot.position.z *= 1 - t * 0.25;
-    }
-  }
-
   rig.parryArc.visible = f.parryWindowTimer > 0;
   rig.hyperRing.visible = f.attack !== null && f.attack.hyperArmor;
-  if (rig.hyperRing.visible) {
-    const hs = 1 + Math.sin(nowSec * 14) * 0.1;
-    rig.hyperRing.scale.set(hs, hs, 1);
-  }
   rig.kimChungDome.visible = f.invulnerableTimer > 0;
-  if (rig.kimChungDome.visible) {
-    rig.kimChungDome.rotation.y = nowSec * 2;
-  }
+  if (f.invulnerableTimer > 0) rig.kimChungDome.rotation.y = nowSec * 3.8;
 }
