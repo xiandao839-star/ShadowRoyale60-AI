@@ -1349,10 +1349,51 @@ export class Arena3DEngine {
     );
     innerMesh.rotation.x = -Math.PI / 2;
     innerMesh.rotation.z = -angle;
-    innerMesh.position.set(x, 37, y);
+    innerMesh.position.set(x, 42, y);
     innerMesh.renderOrder = 25;
     this.fxGroup.add(innerMesh);
-    this.slashes3D.push({ mesh: innerMesh, life: 180, maxLife: 180 });
+    this.slashes3D.push({ mesh: innerMesh, life: 185, maxLife: 185 });
+
+    // Custom 3D Curved Ribbon Weapon Trail (sweeps through 3D air along blade arc!)
+    const segs = 14;
+    const ribbonPos: number[] = [];
+    const ribbonIdx: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const a = angle - arcRad * 0.55 + t * arcRad * 1.1;
+      const rIn = bigRange * 0.45;
+      const rOut = bigRange * 1.08;
+      const lift = Math.sin(t * Math.PI) * 32;
+      ribbonPos.push(
+        x + Math.cos(a) * rIn,
+        32 + lift * 0.4,
+        y + Math.sin(a) * rIn,
+        x + Math.cos(a) * rOut,
+        46 + lift,
+        y + Math.sin(a) * rOut
+      );
+      if (i < segs) {
+        const b = i * 2;
+        ribbonIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+    const ribbonGeo = new THREE.BufferGeometry();
+    ribbonGeo.setAttribute('position', new THREE.Float32BufferAttribute(ribbonPos, 3));
+    ribbonGeo.setIndex(ribbonIdx);
+    const ribbonMesh = new THREE.Mesh(
+      ribbonGeo,
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    ribbonMesh.renderOrder = 26;
+    this.fxGroup.add(ribbonMesh);
+    this.slashes3D.push({ mesh: ribbonMesh, life: 240, maxLife: 240 });
 
     // Vệt cháy đen nứt toác dưới mặt đất (Ground Scorch Crack)!
     const scorch = new THREE.Mesh(
@@ -1716,6 +1757,21 @@ export class Arena3DEngine {
         );
         this.fxGroup.add(line);
         this.lightnings3D.push({ line, life: 420, maxLife: 420 });
+
+        // Jagged Sky Lightning Bolt striking down from clouds (y=420 -> y=12)!
+        const skyPts = [
+          new THREE.Vector3(t.x + (Math.random() - 0.5) * 40, 420, t.y + (Math.random() - 0.5) * 40),
+          new THREE.Vector3(t.x + (Math.random() - 0.5) * 55, 290, t.y + (Math.random() - 0.5) * 55),
+          new THREE.Vector3(t.x + (Math.random() - 0.5) * 45, 160, t.y + (Math.random() - 0.5) * 45),
+          new THREE.Vector3(t.x, 14, t.y),
+        ];
+        const skyBolt = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(skyPts),
+          new THREE.LineBasicMaterial({ color: 0xf0abfc })
+        );
+        this.fxGroup.add(skyBolt);
+        this.lightnings3D.push({ line: skyBolt, life: 460, maxLife: 460 });
+        this.spawnRing3D(t.x, t.y, 92, 0xc026d3, 360);
         this.spawnAfterimages3D(f, angle);
         prevX = t.x;
         prevY = t.y;

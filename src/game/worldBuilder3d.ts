@@ -483,6 +483,19 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   bumpTex.wrapT = THREE.RepeatWrapping;
   bumpTex.repeat.set(42, 42);
 
+  const texLoader = new THREE.TextureLoader();
+  const grassPbr = texLoader.load('/textures/grasslight-big.jpg');
+  grassPbr.wrapS = THREE.RepeatWrapping;
+  grassPbr.wrapT = THREE.RepeatWrapping;
+  grassPbr.repeat.set(36, 36);
+  grassPbr.anisotropy = Math.min(8, maxAnisotropy);
+  grassPbr.colorSpace = THREE.SRGBColorSpace;
+
+  const brickBumpPbr = texLoader.load('/textures/brick_bump.jpg');
+  brickBumpPbr.wrapS = THREE.RepeatWrapping;
+  brickBumpPbr.wrapT = THREE.RepeatWrapping;
+  brickBumpPbr.repeat.set(48, 48);
+
   const diffTex = new THREE.CanvasTexture(canvas);
   diffTex.anisotropy = Math.min(8, maxAnisotropy);
   diffTex.colorSpace = THREE.SRGBColorSpace;
@@ -491,32 +504,33 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
     new THREE.MeshStandardMaterial({
       map: diffTex,
-      bumpMap: bumpTex,
-      bumpScale: 1.6,
+      bumpMap: brickBumpPbr,
+      bumpScale: 2.2,
       transparent: true,
-      roughness: 0.84,
-      metalness: 0.05,
+      roughness: 0.86,
+      metalness: 0.04,
     })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
 
-  // Seamless 1024px Tile Ground underneath (carved Bagua stone, moss grass & wildflowers!)
+  // High-Res PBR Grass Ground underneath (mrdoob/three.js grasslight-big.jpg + bumpMap!)
   const tileMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
     new THREE.MeshStandardMaterial({
-      map: createSeamlessTileTexture(maxAnisotropy),
+      map: grassPbr,
       bumpMap: bumpTex,
-      bumpScale: 1.4,
-      roughness: 0.86,
-      metalness: 0.04,
+      bumpScale: 1.8,
+      roughness: 0.88,
+      metalness: 0.03,
     })
   );
-  tileMesh.position.z = -0.35; // 0.35px below in world Y because parent is rotated -PI/2
+  tileMesh.position.z = -0.35;
   tileMesh.receiveShadow = true;
   ground.add(tileMesh);
 
+  void createSeamlessTileTexture;
   return ground;
 }
 
@@ -553,27 +567,57 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   const roofTex = createRedRoofTileTexture();
   const stoneTex = createSunlitStoneTexture();
 
-  // === MULTI-TIERED 3D BAGUA MOUNTAIN ARENA AT CENTER (8000, 8000) ===
+  // === MULTI-TIERED 3D BAGUA MOUNTAIN ARENA WITH PBR STONE & REFLECTIVE LOTUS POND ===
   const arenaGroup = new THREE.Group();
   arenaGroup.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   worldGroup.add(arenaGroup);
 
+  const pbrLoader = new THREE.TextureLoader();
+  const arenaDiff = pbrLoader.load('/textures/brick_diffuse.jpg');
+  arenaDiff.wrapS = THREE.RepeatWrapping;
+  arenaDiff.wrapT = THREE.RepeatWrapping;
+  arenaDiff.repeat.set(8, 8);
+  arenaDiff.colorSpace = THREE.SRGBColorSpace;
+
+  const arenaBump = pbrLoader.load('/textures/brick_bump.jpg');
+  arenaBump.wrapS = THREE.RepeatWrapping;
+  arenaBump.wrapT = THREE.RepeatWrapping;
+  arenaBump.repeat.set(8, 8);
+
+  const arenaRough = pbrLoader.load('/textures/brick_roughness.jpg');
+  arenaRough.wrapS = THREE.RepeatWrapping;
+  arenaRough.wrapT = THREE.RepeatWrapping;
+  arenaRough.repeat.set(8, 8);
+
+  const waterNorm = pbrLoader.load('/textures/waternormals.jpg');
+  waterNorm.wrapS = THREE.RepeatWrapping;
+  waterNorm.wrapT = THREE.RepeatWrapping;
+  waterNorm.repeat.set(4, 4);
+
   const arenaStoneMat = new THREE.MeshStandardMaterial({
-    map: stoneTex,
-    color: 0xd6cfc2,
+    map: arenaDiff,
+    bumpMap: arenaBump,
+    bumpScale: 3.2,
+    roughnessMap: arenaRough,
+    color: 0xd8d0c0,
     roughness: 0.78,
-    metalness: 0.08,
+    metalness: 0.1,
   });
   const stepMat = new THREE.MeshStandardMaterial({
+    map: stoneTex,
+    bumpMap: arenaBump,
+    bumpScale: 2.0,
     color: 0xa89f91,
     roughness: 0.85,
   });
   const jadeWaterMat = new THREE.MeshStandardMaterial({
     color: 0x06b6d4,
+    normalMap: waterNorm,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     emissive: 0x0e7490,
     emissiveIntensity: 0.35,
-    roughness: 0.15,
-    metalness: 0.3,
+    roughness: 0.12,
+    metalness: 0.45,
   });
 
   // Tier 1: Outer Stepped Base (radius 1380)
@@ -603,7 +647,7 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   baguaRing.position.y = 14.5;
   arenaGroup.add(baguaRing);
 
-  // Center Jade Lotus Pond (Hồ Sen Xanh Ngọc 3D)
+  // Center Jade Lotus Pond (Reflective Water Normal Map)
   const pondRim = new THREE.Mesh(new THREE.TorusGeometry(275, 18, 8, 28), stepMat);
   pondRim.rotation.x = Math.PI / 2;
   pondRim.position.y = 14;
@@ -656,7 +700,6 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     pedRing.position.set(px, 21.5, pz);
     arenaGroup.add(pedRing);
 
-    // Mount KayKit GLB Pillar & Lit Torch on alternating pedestals
     const outerX = Math.cos(a) * 1090;
     const outerZ = Math.sin(a) * 1090;
     void loadPropGLB('/models/pillar.glb').then((p) => {
@@ -673,20 +716,29 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     });
   }
 
-  // Drifting Mist Clouds around Mountain Perimeter
-  const cloudMat = new THREE.MeshBasicMaterial({
-    color: 0xf1f5f9,
+  // Soft Alpha Sprite Fog drifting around Mountain Perimeter (ZERO blocky polygon clouds!)
+  const mistCanvas = document.createElement('canvas');
+  mistCanvas.width = 128;
+  mistCanvas.height = 128;
+  const mctx = mistCanvas.getContext('2d')!;
+  const mgrad = mctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  mgrad.addColorStop(0, 'rgba(241, 245, 249, 0.42)');
+  mgrad.addColorStop(0.5, 'rgba(226, 232, 240, 0.16)');
+  mgrad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+  mctx.fillStyle = mgrad;
+  mctx.fillRect(0, 0, 128, 128);
+  const mistMat = new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(mistCanvas),
     transparent: true,
-    opacity: 0.34,
     depthWrite: false,
   });
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const r = 1480 + (i % 3) * 180;
-    const cloud = new THREE.Mesh(new THREE.SphereGeometry(140 + (i % 4) * 35, 10, 8), cloudMat);
-    cloud.scale.set(1.9, 0.32, 1.3);
-    cloud.position.set(Math.cos(a) * r, 24 + (i % 3) * 18, Math.sin(a) * r);
-    arenaGroup.add(cloud);
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const r = 1460 + (i % 3) * 180;
+    const mist = new THREE.Sprite(mistMat);
+    mist.scale.set(520 + (i % 4) * 90, 220, 1);
+    mist.position.set(Math.cos(a) * r, 55 + (i % 3) * 28, Math.sin(a) * r);
+    arenaGroup.add(mist);
   }
 
   const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72 });
