@@ -154,8 +154,8 @@ export function updateBotAI(
   // === PRIORITY 3: LOW HP RETREAT & HEAL IN BUSH ===
   const hpRatio = bot.hp / bot.maxHp;
   if (hpRatio < 0.26) {
-    // If safe enough and has potion, drink potion!
-    if (bot.potions > 0 && (enemyDist > 260 || bot.inBush)) {
+    // If safe enough, not corroded, and has potion, drink potion!
+    if (!bot.corroded && bot.potions > 0 && (enemyDist > 260 || bot.inBush)) {
       bot.aiIntention = 'Hồi máu trong bụi';
       actions.startHeal(bot);
       return;

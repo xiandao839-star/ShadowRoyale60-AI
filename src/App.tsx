@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Phaser from 'phaser';
 import {
-  Swords,
   Eye,
   Gamepad2,
   SkipForward,
@@ -9,12 +8,13 @@ import {
   Volume2,
   VolumeX,
   Trophy,
-  Shield,
-  Zap,
-  Heart,
   Flame,
   Crosshair,
   Skull,
+  Smartphone,
+  Maximize,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { ArenaScene } from './game/ArenaScene';
 import { CLASS_CONFIGS, MAP_SIZE, RARITY_CONFIGS } from './game/constants';
@@ -33,6 +33,33 @@ export function App() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
 
+  // Top Kills is COLLAPSED by default to keep 85%+ of screen clear!
+  const [showTopKills, setShowTopKills] = useState(false);
+
+  // Portrait orientation guard on mobile/tablet
+  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [dismissPortraitWarn, setDismissPortraitWarn] = useState(false);
+
+  // Virtual Joystick visual knob state (only active in Player Mode)
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const joyTouchIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const checkOrientation = () => {
+      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 920;
+      setIsPortraitMobile(portrait);
+      if (!portrait) setDismissPortraitWarn(false);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
+
   useEffect(() => {
     if (!mountRef.current) return;
 
@@ -47,7 +74,7 @@ export function App() {
       parent: mountRef.current,
       width: window.innerWidth,
       height: window.innerHeight,
-      backgroundColor: '#070a12',
+      backgroundColor: '#070b14',
       scale: {
         mode: Phaser.Scale.RESIZE,
         autoCenter: Phaser.Scale.CENTER_BOTH,
@@ -65,6 +92,24 @@ export function App() {
     };
   }, []);
 
+  const requestLandscapeFullscreen = async () => {
+    try {
+      const el = document.documentElement;
+      if (el.requestFullscreen && !document.fullscreenElement) {
+        await el.requestFullscreen();
+      }
+      const orient = screen.orientation as unknown as {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape');
+      }
+    } catch {
+      // Fallback if browser blocks orientation lock (e.g. iOS Safari)
+    }
+    setDismissPortraitWarn(true);
+  };
+
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
@@ -79,239 +124,128 @@ export function App() {
     sceneRef.current.jumpCameraToWorld(nx * MAP_SIZE, ny * MAP_SIZE);
   };
 
+  // === VIRTUAL JOYSTICK HANDLERS (PLAYER MODE ONLY) ===
+  const updateJoystickFromClient = (clientX: number, clientY: number) => {
+    if (!joyBaseRef.current || !sceneRef.current) return;
+    const rect = joyBaseRef.current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.42;
+
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    setJoyKnob({ x: dx, y: dy });
+    sceneRef.current.setVirtualJoystick(dx / maxR, dy / maxR);
+  };
+
+  const handleJoyPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    joyTouchIdRef.current = e.pointerId;
+    updateJoystickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleJoyPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyTouchIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoystickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleJoyPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyTouchIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    joyTouchIdRef.current = null;
+    setJoyKnob({ x: 0, y: 0 });
+    sceneRef.current?.setVirtualJoystick(0, 0);
+  };
+
   const focused = hud?.focused ?? null;
   const focusedClass = focused ? CLASS_CONFIGS[focused.classId] : null;
   const focusedWeaponRarity = focused ? RARITY_CONFIGS[focused.weaponRarity] : null;
   const focusedArmorRarity = focused ? RARITY_CONFIGS[focused.armorRarity] : null;
+  const isPlayerMode = hud?.cameraMode === 'player';
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#070a12] select-none">
-      {/* Phaser 3 Canvas Container */}
+    <div className="relative w-screen h-screen overflow-hidden bg-[#070b14] select-none">
+      {/* Phaser 3 Canvas */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* === TOP HUD BAR === */}
-      {hud && (
-        <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex flex-wrap items-start justify-between gap-2 p-2.5 sm:p-3">
-          {/* Left: Alive Counter & Storm Info */}
-          <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-slate-800/90 bg-slate-950/85 px-3 py-2 backdrop-blur-md shadow-xl">
-            <div className="flex items-center gap-2 pr-2 border-r border-slate-800">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-amber-500 to-rose-500 text-slate-950 shadow-md">
-                <Swords className="h-4 w-4 stroke-[2.5]" />
-              </div>
-              <div className="hidden sm:block">
-                <div className="text-xs font-black tracking-tight text-white leading-none">
-                  SHADOW ROYALE <span className="text-amber-400">60 AI</span>
-                </div>
-                <div className="text-[10px] text-slate-400 font-medium mt-0.5">
-                  Vòng Bo #{hud.stormPhase} • {formatTime(hud.matchTimeSec)}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="text-center px-1.5">
-                <div className="text-[9px] uppercase font-bold text-slate-400">Còn sống</div>
-                <div className="text-lg font-black leading-none text-emerald-400">
-                  {hud.aliveCount}
-                  <span className="text-xs text-slate-500 font-bold">/{hud.totalCount}</span>
-                </div>
-              </div>
-            </div>
+      {/* === PORTRAIT ORIENTATION GUARD OVERLAY (MOBILE) === */}
+      {isPortraitMobile && !dismissPortraitWarn && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070b14]/95 p-6 text-center backdrop-blur-md">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-500/40 bg-amber-500/15 text-amber-400 animate-pulse">
+            <Smartphone className="h-9 w-9 rotate-90" />
           </div>
-
-          {/* Center: Spectator & Speed Controls */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-800/90 bg-slate-950/85 p-1.5 backdrop-blur-md shadow-xl">
-            {/* Auto Action Cam */}
-            <button
-              type="button"
-              onClick={() => sceneRef.current?.setCameraMode('auto')}
-              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                hud.cameraMode === 'auto'
-                  ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-500/30'
-                  : 'bg-slate-900 text-slate-300 hover:text-white border border-slate-800'
-              }`}
-            >
-              <Flame className="h-3.5 w-3.5" />
-              <span>Auto Action Cam</span>
-            </button>
-
-            {/* Next Bot */}
-            <button
-              type="button"
-              onClick={() => sceneRef.current?.focusNextBot()}
-              className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 active:scale-95 transition-all"
-              title="Theo dõi Bot tiếp theo"
-            >
-              <SkipForward className="h-3.5 w-3.5 text-sky-400" />
-              <span className="hidden md:inline">Bot tiếp theo</span>
-            </button>
-
-            {/* Speed 1x / 2x / 4x */}
-            <div className="flex items-center rounded-xl border border-slate-800 bg-slate-900 p-0.5">
-              {([1, 2, 4] as const).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  disabled={hud.cameraMode === 'player' && spd !== 1}
-                  onClick={() => sceneRef.current?.setSpeed(spd)}
-                  className={`rounded-lg px-2 py-1 text-[11px] font-black transition-all ${
-                    hud.speedMultiplier === spd
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-400 hover:text-white disabled:opacity-35'
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
-
-            {/* Player Control Toggle */}
-            <button
-              type="button"
-              onClick={() =>
-                sceneRef.current?.setCameraMode(
-                  hud.cameraMode === 'player' ? 'auto' : 'player'
-                )
-              }
-              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-black transition-all active:scale-95 ${
-                hud.cameraMode === 'player'
-                  ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/30'
-                  : 'bg-indigo-600/90 text-white hover:bg-indigo-500'
-              }`}
-            >
-              {hud.cameraMode === 'player' ? (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>Về Quan Sát</span>
-                </>
-              ) : (
-                <>
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span>Điều khiển 1 tướng</span>
-                </>
-              )}
-            </button>
-
-            {/* Sound Toggle */}
-            <button
-              type="button"
-              onClick={toggleMute}
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 hover:text-white"
-              title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            >
-              {muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
-            </button>
-
-            {/* Restart Match */}
-            <button
-              type="button"
-              onClick={() => sceneRef.current?.resetMatch()}
-              className="flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/25 active:scale-95 transition-all"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Trận mới</span>
-            </button>
-          </div>
+          <h2 className="text-lg font-black text-white">
+            Xoay Ngang Điện Thoại (Landscape)
+          </h2>
+          <p className="mt-1.5 max-w-xs text-xs text-slate-400 leading-relaxed">
+            ShadowRoyale 60 AI tối ưu cho màn hình ngang để hiển thị trọn vẹn đấu trường võ hiệp 4000×4000px và các pha Parry/Combo mượt mà nhất.
+          </p>
+          <button
+            type="button"
+            onClick={requestLandscapeFullscreen}
+            className="mt-5 flex items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-3 text-xs font-black text-slate-950 shadow-lg shadow-amber-500/30 active:scale-95"
+          >
+            <Maximize className="h-4 w-4" />
+            <span>XOAY NGANG & TOÀN MÀN HÌNH</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissPortraitWarn(true)}
+            className="mt-3 text-[11px] font-semibold text-slate-500 underline hover:text-slate-300"
+          >
+            Vẫn xem ở màn hình dọc
+          </button>
         </div>
       )}
 
-      {/* === TOP-RIGHT: TOP KILLS LEADERBOARD & KILL FEED === */}
+      {/* === TOP-LEFT: CIRCULAR MINIMAP + ALIVE COUNTER === */}
       {hud && (
-        <div className="pointer-events-none fixed top-16 right-2.5 sm:right-3 z-20 flex flex-col items-end gap-2 w-52 sm:w-56">
-          {/* Top Kills */}
-          <div className="pointer-events-auto w-full rounded-2xl border border-slate-800/90 bg-slate-950/80 p-2.5 backdrop-blur-md shadow-xl">
-            <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-slate-800/80">
-              <span className="flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-400">
-                <Trophy className="h-3.5 w-3.5" /> Top Kills
-              </span>
-              <span className="text-[10px] text-slate-500 font-semibold">Chạm để xem</span>
-            </div>
-            <div className="space-y-1">
-              {hud.topKills.map((row, idx) => {
-                const cls = CLASS_CONFIGS[row.classId];
-                return (
-                  <button
-                    key={row.id}
-                    type="button"
-                    disabled={!row.alive}
-                    onClick={() => sceneRef.current?.focusBotById(row.id)}
-                    className={`w-full flex items-center justify-between rounded-lg px-1.5 py-1 text-left text-[11px] transition-colors ${
-                      row.alive
-                        ? 'hover:bg-slate-800/80 text-slate-200'
-                        : 'opacity-45 text-slate-500 line-through'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <span className="w-3.5 text-[10px] font-black text-slate-500">
-                        {idx + 1}.
-                      </span>
-                      <span
-                        className="h-2 w-2 rounded-full shrink-0"
-                        style={{ backgroundColor: cls.hex }}
-                      />
-                      <span className="font-bold truncate">{row.name}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0 font-black">
-                      <span className="text-rose-400">{row.kills}K</span>
-                      <span className="text-[10px] text-amber-400">{row.parries}P</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Mini Kill Feed */}
-          {hud.killFeed.length > 0 && (
-            <div className="w-full space-y-1">
-              {hud.killFeed.slice(0, 4).map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-end gap-1 rounded-lg border border-slate-800/60 bg-slate-950/75 px-2 py-1 text-[10px] backdrop-blur-sm"
-                >
-                  <span
-                    className="font-bold truncate max-w-[78px]"
-                    style={{
-                      color: item.viaStorm ? '#f87171' : CLASS_CONFIGS[item.killerClass].hex,
-                    }}
-                  >
-                    {item.killerName}
-                  </span>
-                  <Skull className="h-3 w-3 text-rose-500 shrink-0" />
-                  <span className="text-slate-400 truncate max-w-[78px]">
-                    {item.victimName}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* === BOTTOM-LEFT: INTERACTIVE MINIMAP === */}
-      {hud && (
-        <div className="fixed bottom-3 left-3 z-20 hidden sm:block">
+        <div className="pointer-events-none fixed top-2 left-2 z-20 flex items-start gap-2">
+          {/* Compact Circular Minimap (tap any hotspot to jump camera!) */}
           <div
             onClick={handleMinimapClick}
-            title="Chạm vào bản đồ nhỏ để nhảy camera tới khu vực đó"
-            className="relative h-36 w-36 cursor-crosshair overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-950/90 shadow-2xl backdrop-blur-md"
+            title="Chạm vào điểm nóng giao tranh để lia camera tới xem ngay"
+            className="pointer-events-auto relative h-22 w-22 sm:h-28 sm:w-28 cursor-crosshair overflow-hidden rounded-full border-2 border-slate-700/90 bg-slate-950/85 shadow-2xl backdrop-blur-sm"
           >
-            {/* Grid lines */}
-            <div className="pointer-events-none absolute inset-0 opacity-20 bg-[linear-gradient(to_right,#334155_1px,transparent_1px),linear-gradient(to_bottom,#334155_1px,transparent_1px)] bg-[size:24px_24px]" />
+            {/* 4-Biome Subtle Minimap Tints */}
+            <div className="pointer-events-none absolute -top-2 -left-2 h-1/2 w-1/2 rounded-full bg-emerald-900/35" />
+            <div className="pointer-events-none absolute -bottom-2 -right-2 h-1/2 w-1/2 rounded-full bg-emerald-900/35" />
+            <div className="pointer-events-none absolute top-1 right-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
+            <div className="pointer-events-none absolute bottom-1 left-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
+            {/* Central Ancient Stone Arena */}
+            <div className="pointer-events-none absolute left-1/2 top-1/2 h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-500/35 bg-slate-800/45" />
 
-            {/* Storm Circle */}
+            {/* Moving Storm Circle */}
             <div
-              className="pointer-events-none absolute rounded-full border border-rose-500/80"
+              className="pointer-events-none absolute rounded-full border border-rose-500/90"
               style={{
-                width: `${(hud.stormRadius * 2 / MAP_SIZE) * 100}%`,
-                height: `${(hud.stormRadius * 2 / MAP_SIZE) * 100}%`,
+                width: `${((hud.stormRadius * 2) / MAP_SIZE) * 100}%`,
+                height: `${((hud.stormRadius * 2) / MAP_SIZE) * 100}%`,
                 left: `${hud.stormCenterX * 100}%`,
                 top: `${hud.stormCenterY * 100}%`,
                 transform: 'translate(-50%, -50%)',
               }}
             />
+            {/* Next Storm Target Eye */}
+            <div
+              className="pointer-events-none absolute rounded-full border border-dashed border-amber-300/50"
+              style={{
+                width: `${((hud.stormTargetRadius * 2) / MAP_SIZE) * 100}%`,
+                height: `${((hud.stormTargetRadius * 2) / MAP_SIZE) * 100}%`,
+                left: `${hud.stormTargetCenterX * 100}%`,
+                top: `${hud.stormTargetCenterY * 100}%`,
+                transform: 'translate(-50%, -50%)',
+              }}
+            />
 
-            {/* Bot Dots */}
+            {/* Live Bot Dots */}
             {hud.minimapDots.map((dot, idx) => (
               <div
                 key={idx}
@@ -319,191 +253,435 @@ export function App() {
                 style={{
                   left: `${dot.x * 100}%`,
                   top: `${dot.y * 100}%`,
-                  width: dot.isFocused ? '8px' : '4px',
-                  height: dot.isFocused ? '8px' : '4px',
+                  width: dot.isFocused ? '7px' : '3.5px',
+                  height: dot.isFocused ? '7px' : '3.5px',
                   backgroundColor: dot.isPlayer
                     ? '#38bdf8'
                     : dot.isFocused
                     ? '#facc15'
                     : dot.color,
-                  boxShadow: dot.isFocused ? '0 0 8px #facc15' : undefined,
+                  boxShadow: dot.isFocused ? '0 0 6px #facc15' : undefined,
                   transform: 'translate(-50%, -50%)',
                   zIndex: dot.isFocused ? 10 : 1,
                 }}
               />
             ))}
+          </div>
 
-            <div className="pointer-events-none absolute bottom-1 right-1.5 text-[9px] font-bold text-slate-500">
-              3200×3200
+          {/* Slim Alive & Storm Pill */}
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-950/75 px-2.5 py-1 backdrop-blur-md shadow-lg">
+            <div>
+              <div className="text-[8px] font-bold uppercase text-slate-400 leading-none">
+                Sống sót
+              </div>
+              <div className="text-sm font-black leading-tight text-emerald-400">
+                {hud.aliveCount}
+                <span className="text-[10px] text-slate-500">/{hud.totalCount}</span>
+              </div>
+            </div>
+            <div className="h-5 w-px bg-slate-800" />
+            <div className="text-[10px] leading-tight">
+              <div className="font-bold text-rose-400">Bo #{hud.stormPhase}</div>
+              <div className="text-slate-400 font-mono">{formatTime(hud.matchTimeSec)}</div>
             </div>
           </div>
         </div>
       )}
 
-      {/* === BOTTOM-CENTER: FOCUSED BOT INSPECTOR / PLAYER HUD === */}
-      {focused && focusedClass && focusedWeaponRarity && focusedArmorRarity && (
-        <div className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[94vw] max-w-xl">
-          <div className="pointer-events-auto rounded-2xl border border-slate-800/90 bg-slate-950/90 p-3 backdrop-blur-xl shadow-2xl">
-            {/* Header Row: Name + Class + AI Intention Badge */}
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <div className="flex items-center gap-2">
-                <span
-                  className="h-3 w-3 rounded-full shadow-sm"
-                  style={{ backgroundColor: focusedClass.hex }}
-                />
-                <span className="text-sm font-black text-white">
-                  {focused.name}
-                </span>
-                <span
-                  className="rounded-md px-1.5 py-0.5 text-[10px] font-extrabold border"
-                  style={{
-                    color: focusedClass.accentHex,
-                    borderColor: `${focusedClass.hex}55`,
-                    backgroundColor: `${focusedClass.hex}18`,
-                  }}
-                >
-                  {focusedClass.name} ({focusedClass.weaponName})
-                </span>
-                {focused.isPlayer && (
-                  <span className="rounded-md bg-sky-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
-                    BẠN
-                  </span>
-                )}
-              </div>
+      {/* === TOP-RIGHT: SLIM TOOLBAR + COLLAPSED TOP KILLS + SUBTLE 2-LINE KILL FEED === */}
+      {hud && (
+        <div className="pointer-events-none fixed top-2 right-2 z-20 flex flex-col items-end gap-1.5">
+          {/* Single Slim Control Strip */}
+          <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-800/80 bg-slate-950/75 p-1 backdrop-blur-md shadow-lg">
+            {/* Auto Action Cam */}
+            <button
+              type="button"
+              onClick={() => sceneRef.current?.setCameraMode('auto')}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-all active:scale-95 ${
+                hud.cameraMode === 'auto'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+              title="Auto Action Cam"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Auto Cam</span>
+            </button>
 
-              {/* AI Intention Pill */}
-              <div className="flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
-                <Crosshair className="h-3 w-3" />
-                <span>{focused.aiIntention}</span>
-              </div>
+            {/* Next Bot */}
+            <button
+              type="button"
+              onClick={() => sceneRef.current?.focusNextBot()}
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800 active:scale-95"
+              title="Theo dõi Bot tiếp theo"
+            >
+              <SkipForward className="h-3.5 w-3.5 text-sky-400" />
+            </button>
+
+            {/* Speed 1x / 2x / 4x */}
+            <div className="flex items-center rounded-lg bg-slate-900/90 p-0.5">
+              {([1, 2, 4] as const).map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  disabled={isPlayerMode && spd !== 1}
+                  onClick={() => sceneRef.current?.setSpeed(spd)}
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                    hud.speedMultiplier === spd
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white disabled:opacity-30'
+                  }`}
+                >
+                  {spd}x
+                </button>
+              ))}
             </div>
 
-            {/* Bars + Equipment Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-              {/* HP & Stamina */}
-              <div className="sm:col-span-7 space-y-1.5">
-                {/* HP + Armor */}
-                <div>
-                  <div className="flex justify-between text-[10px] font-bold mb-0.5">
-                    <span className="flex items-center gap-1 text-emerald-400">
-                      <Heart className="h-3 w-3" /> HP: {focused.hp}/{focused.maxHp}
-                    </span>
-                    <span className="flex items-center gap-1 text-sky-400">
-                      <Shield className="h-3 w-3" /> Giáp: {focused.armor}/{focused.maxArmor}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800 relative">
-                    <div
-                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-100"
-                      style={{ width: `${Math.max(0, (focused.hp / focused.maxHp) * 100)}%` }}
-                    />
-                  </div>
-                </div>
+            {/* Play / Spectate Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                sceneRef.current?.setCameraMode(isPlayerMode ? 'auto' : 'player')
+              }
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-black transition-all active:scale-95 ${
+                isPlayerMode
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'bg-indigo-600/90 text-white hover:bg-indigo-500'
+              }`}
+            >
+              {isPlayerMode ? (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Quan sát</span>
+                </>
+              ) : (
+                <>
+                  <Gamepad2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Điều khiển</span>
+                </>
+              )}
+            </button>
 
-                {/* Stamina */}
-                <div>
-                  <div className="flex justify-between text-[10px] font-bold mb-0.5">
-                    <span className="flex items-center gap-1 text-amber-400">
-                      <Zap className="h-3 w-3" /> Thể lực: {focused.stamina}/{focused.maxStamina}
-                    </span>
-                    <span className="text-slate-400">
-                      Hạ gục: <strong className="text-rose-400">{focused.kills}</strong> • Parry:{' '}
-                      <strong className="text-amber-300">{focused.parries}</strong>
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            {/* Collapsed TOP KILLS Button */}
+            <button
+              type="button"
+              onClick={() => setShowTopKills((v) => !v)}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-all ${
+                showTopKills
+                  ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                  : 'text-amber-400 hover:bg-slate-800'
+              }`}
+              title="Bảng xếp hạng Top Kills"
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Top</span>
+              {showTopKills ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+
+            {/* Mute */}
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+              title={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            >
+              {muted ? (
+                <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+            </button>
+
+            {/* Fullscreen */}
+            <button
+              type="button"
+              onClick={requestLandscapeFullscreen}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+              title="Toàn màn hình ngang"
+            >
+              <Maximize className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Restart */}
+            <button
+              type="button"
+              onClick={() => sceneRef.current?.resetMatch()}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/20"
+              title="Chơi lại trận mới"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Dropdown TOP KILLS (ONLY visible when user clicks Top button) */}
+          {showTopKills && (
+            <div className="pointer-events-auto w-48 rounded-xl border border-slate-800/90 bg-slate-950/90 p-2 backdrop-blur-md shadow-2xl">
+              <div className="mb-1 flex items-center justify-between border-b border-slate-800 pb-1 text-[10px] font-black text-amber-400">
+                <span>TOP KILLS</span>
+                <span className="text-slate-500 font-normal">Chạm để soi</span>
+              </div>
+              <div className="space-y-0.5">
+                {hud.topKills.map((row, idx) => {
+                  const cls = CLASS_CONFIGS[row.classId];
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      disabled={!row.alive}
+                      onClick={() => {
+                        sceneRef.current?.focusBotById(row.id);
+                        setShowTopKills(false);
+                      }}
+                      className={`w-full flex items-center justify-between rounded-md px-1.5 py-0.5 text-left text-[10px] ${
+                        row.alive
+                          ? 'hover:bg-slate-800 text-slate-200'
+                          : 'opacity-40 text-slate-500 line-through'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 truncate">
+                        <span className="text-slate-500 font-bold">{idx + 1}.</span>
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: cls.hex }}
+                        />
+                        <span className="font-bold truncate">{row.name}</span>
+                      </div>
+                      <span className="font-black text-rose-400 shrink-0">
+                        {row.kills}K <span className="text-amber-400">{row.parries}P</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Transparent 2-Line Kill Feed (NO heavy black box) */}
+          {!showTopKills && hud.killFeed.length > 0 && (
+            <div className="flex flex-col items-end gap-0.5 pr-1">
+              {hud.killFeed.slice(0, 2).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-1 text-[10px] font-bold drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] opacity-85"
+                >
+                  <span
+                    style={{
+                      color: item.viaStorm ? '#f87171' : CLASS_CONFIGS[item.killerClass].hex,
+                    }}
+                  >
+                    {item.killerName}
+                  </span>
+                  <Skull className="h-2.5 w-2.5 text-rose-400" />
+                  <span className="text-slate-300">{item.victimName}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* === PLAYER MODE ONLY: VIRTUAL JOYSTICK (LEFT) & SKILL BUTTONS (RIGHT) === */}
+      {isPlayerMode && focused && focusedClass && (
+        <>
+          {/* Left: Touch Virtual Joystick */}
+          <div className="fixed bottom-16 left-4 z-30">
+            <div
+              ref={joyBaseRef}
+              onPointerDown={handleJoyPointerDown}
+              onPointerMove={handleJoyPointerMove}
+              onPointerUp={handleJoyPointerUp}
+              onPointerCancel={handleJoyPointerUp}
+              className="relative h-26 w-26 touch-none rounded-full border-2 border-slate-500/40 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center"
+            >
+              <div
+                className="h-11 w-11 rounded-full bg-sky-400/80 border-2 border-white/70 shadow-lg"
+                style={{
+                  transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Right: Touch / Click Action Skill Pad */}
+          <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2">
+            {/* Top row: Escape Q, Heal R, Parry E */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('escape');
+                }}
+                disabled={focused.escapeCd > 0.1}
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-full border border-sky-400/60 bg-sky-950/70 text-[9px] font-black text-sky-200 active:scale-90 disabled:opacity-40 backdrop-blur-sm"
+              >
+                <span>THOÁT</span>
+                <span className="text-[8px] text-sky-400">
+                  {focused.escapeCd > 0.1 ? `${focused.escapeCd.toFixed(0)}s` : 'Q'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('heal');
+                }}
+                disabled={focused.potions <= 0 || focused.corroded}
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-full border border-emerald-400/60 bg-emerald-950/70 text-[9px] font-black text-emerald-200 active:scale-90 disabled:opacity-40 backdrop-blur-sm"
+              >
+                <span>MÁU</span>
+                <span className="text-[8px] text-emerald-300">×{focused.potions}</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('parry');
+                }}
+                disabled={focused.parryCd > 0.1}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-400/80 bg-amber-500/25 text-[10px] font-black text-amber-300 active:scale-90 disabled:opacity-40 backdrop-blur-sm"
+              >
+                <span>PARRY</span>
+                <span className="text-[8px]">E</span>
+              </button>
+            </div>
+
+            {/* Bottom row: Dash, Special F, Heavy RMB, Light LMB */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('dash');
+                }}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border border-slate-400/60 bg-slate-900/75 text-[10px] font-black text-slate-200 active:scale-90 backdrop-blur-sm"
+              >
+                <span>LƯỚT</span>
+                <span className="text-[8px] text-slate-400">SPC</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('special');
+                }}
+                disabled={focused.specialCd > 0.1}
+                className="flex h-13 w-13 flex-col items-center justify-center rounded-full border-2 border-purple-400/80 bg-purple-600/35 text-[10px] font-black text-purple-200 active:scale-90 disabled:opacity-40 backdrop-blur-sm"
+              >
+                <span>CHIÊU</span>
+                <span className="text-[8px]">
+                  {focused.specialCd > 0.1 ? `${focused.specialCd.toFixed(1)}s` : 'F'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('heavy');
+                }}
+                className="flex h-13 w-13 flex-col items-center justify-center rounded-full border-2 border-orange-400/80 bg-orange-500/35 text-[10px] font-black text-orange-200 active:scale-90 backdrop-blur-sm"
+              >
+                <span>NẶNG</span>
+                <span className="text-[8px]">RMB</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('light');
+                }}
+                className="flex h-15 w-15 flex-col items-center justify-center rounded-full border-2 border-rose-400 bg-rose-500/45 text-xs font-black text-white shadow-lg active:scale-90 backdrop-blur-sm"
+              >
+                <span>ĐÁNH</span>
+                <span className="text-[8px] text-rose-200">LMB</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR === */}
+      {focused && focusedClass && focusedWeaponRarity && focusedArmorRarity && (
+        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-2xl">
+          <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md shadow-xl">
+            {/* Name + Class + Status */}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: focusedClass.hex }}
+              />
+              <span className="text-xs font-black text-white truncate max-w-[95px]">
+                {focused.name}
+              </span>
+              <span
+                className="rounded px-1.5 py-0.2 text-[9px] font-extrabold shrink-0"
+                style={{
+                  color: focusedClass.accentHex,
+                  backgroundColor: `${focusedClass.hex}22`,
+                }}
+              >
+                {focusedClass.name}
+              </span>
+              {focused.corroded && (
+                <span className="rounded bg-rose-500/25 border border-rose-500/50 px-1 text-[9px] font-black text-rose-300 shrink-0">
+                  ĂN MÒN
+                </span>
+              )}
+            </div>
+
+            {/* Compact HP / Armor / Stamina Strip */}
+            <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[230px]">
+              <div className="flex-1 space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800 relative">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-100"
+                    style={{ width: `${Math.max(0, (focused.hp / focused.maxHp) * 100)}%` }}
+                  />
+                  {focused.armor > 0 && (
                     <div
-                      className="h-full bg-amber-400 transition-all duration-100"
+                      className="absolute top-0 left-0 h-0.5 bg-sky-400"
                       style={{
-                        width: `${Math.max(0, (focused.stamina / focused.maxStamina) * 100)}%`,
+                        width: `${Math.min(100, (focused.armor / Math.max(1, focused.maxArmor)) * 100)}%`,
                       }}
                     />
-                  </div>
+                  )}
                 </div>
-              </div>
-
-              {/* Equipment Badges */}
-              <div className="sm:col-span-5 flex flex-wrap sm:justify-end gap-1.5 text-[10px] font-bold">
-                <div
-                  className="rounded-lg border px-2 py-1 bg-slate-900/90"
-                  style={{
-                    borderColor: `${focusedWeaponRarity.hex}66`,
-                    color: focusedWeaponRarity.hex,
-                  }}
-                >
-                  ⚔️ VK: {focusedWeaponRarity.name}
-                </div>
-                <div
-                  className="rounded-lg border px-2 py-1 bg-slate-900/90"
-                  style={{
-                    borderColor: `${focusedArmorRarity.hex}66`,
-                    color: focusedArmorRarity.hex,
-                  }}
-                >
-                  🛡️ Giáp: {focusedArmorRarity.name}
-                </div>
-                <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-emerald-300">
-                  🧪 Bình máu: {focused.potions}
-                </div>
-              </div>
-            </div>
-
-            {/* 3 Class Skills + Escape Skill */}
-            <div className="mt-2.5 grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-800/80">
-              {focusedClass.skills.map((sk, idx) => {
-                const isSpecial = idx === 2;
-                const onCd = isSpecial && focused.specialCd > 0.1;
-                return (
+                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
-                    key={sk.name}
-                    className={`rounded-xl border px-2 py-1.5 text-[10px] ${
-                      onCd
-                        ? 'border-slate-800 bg-slate-900/60 opacity-60'
-                        : 'border-slate-700/80 bg-slate-900/90'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[9px] font-black text-slate-400">
-                      <span>{sk.key}</span>
-                      {onCd && (
-                        <span className="text-amber-400">{focused.specialCd.toFixed(1)}s</span>
-                      )}
-                    </div>
-                    <div className="font-bold text-slate-100 truncate mt-0.5">{sk.name}</div>
-                  </div>
-                );
-              })}
-
-              {/* Escape Skill (25s CD) */}
-              <div
-                className={`rounded-xl border px-2 py-1.5 text-[10px] ${
-                  focused.escapeCd > 0.1
-                    ? 'border-slate-800 bg-slate-900/60 opacity-60'
-                    : 'border-sky-500/50 bg-sky-950/40'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[9px] font-black text-sky-400">
-                  <span>Q • Thoát</span>
-                  <span>
-                    {focused.escapeCd > 0.1 ? `${focused.escapeCd.toFixed(0)}s` : 'Sẵn sàng'}
-                  </span>
+                    className="h-full bg-amber-400 transition-all duration-100"
+                    style={{
+                      width: `${Math.max(0, (focused.stamina / focused.maxStamina) * 100)}%`,
+                    }}
+                  />
                 </div>
-                <div className="font-bold text-sky-200 truncate mt-0.5">Thoát Hiểm</div>
+              </div>
+              <div className="text-[10px] font-mono font-bold text-slate-300 shrink-0">
+                {focused.hp}
               </div>
             </div>
 
-            {/* Player Mode Control Hint */}
-            {focused.isPlayer && (
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg bg-sky-950/40 border border-sky-500/30 px-2 py-1 text-[10px] text-sky-200 font-semibold">
-                <span><strong className="text-white">WASD</strong> Di chuyển</span>
-                <span><strong className="text-white">Chuột Trái/J</strong> Combo</span>
-                <span><strong className="text-white">Chuột Phải/K</strong> Đòn Nặng</span>
-                <span><strong className="text-white">F</strong> Tuyệt Chiêu</span>
-                <span><strong className="text-white">Space</strong> Lướt Né</span>
-                <span><strong className="text-white">E/Shift</strong> Parry</span>
-                <span><strong className="text-white">Q</strong> Thoát Hiểm</span>
-                <span><strong className="text-white">R</strong> Hồi Máu</span>
-              </div>
-            )}
+            {/* Compact Gear & Kills */}
+            <div className="hidden md:flex items-center gap-1.5 text-[10px] font-bold shrink-0">
+              <span style={{ color: focusedWeaponRarity.hex }}>
+                ⚔️{focusedWeaponRarity.name}
+              </span>
+              <span style={{ color: focusedArmorRarity.hex }}>
+                🛡️{focusedArmorRarity.name}
+              </span>
+              <span className="text-emerald-300">🧪{focused.potions}</span>
+              <span className="text-rose-400">{focused.kills}K</span>
+              <span className="text-amber-400">{focused.parries}P</span>
+            </div>
+
+            {/* AI Intention Badge */}
+            <div className="flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-300 shrink-0">
+              <Crosshair className="h-2.5 w-2.5" />
+              <span>{focused.aiIntention}</span>
+            </div>
           </div>
         </div>
       )}
@@ -511,34 +689,34 @@ export function App() {
       {/* === VICTORY MODAL === */}
       {hud?.winner && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl border border-amber-500/50 bg-slate-950/95 p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 shadow-lg shadow-amber-500/30">
-              <Trophy className="h-9 w-9" />
+          <div className="w-full max-w-sm rounded-3xl border border-amber-500/50 bg-slate-950/95 p-5 text-center shadow-2xl">
+            <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 shadow-lg">
+              <Trophy className="h-8 w-8" />
             </div>
-            <div className="text-xs font-black uppercase tracking-widest text-amber-400">
+            <div className="text-[11px] font-black uppercase tracking-widest text-amber-400">
               Kẻ Sống Sót Cuối Cùng (Top 1 / 60)
             </div>
-            <h2 className="mt-1 text-2xl font-black text-white">{hud.winner.name}</h2>
+            <h2 className="mt-1 text-xl font-black text-white">{hud.winner.name}</h2>
             <p
-              className="text-sm font-bold mt-0.5"
+              className="text-xs font-bold mt-0.5"
               style={{ color: CLASS_CONFIGS[hud.winner.classId].hex }}
             >
               {CLASS_CONFIGS[hud.winner.classId].name} •{' '}
               {CLASS_CONFIGS[hud.winner.classId].weaponName}
             </p>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 text-xs">
+            <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-2.5 text-xs">
               <div>
                 <div className="text-slate-400 text-[10px]">Hạ gục</div>
-                <div className="text-lg font-black text-rose-400">{hud.winner.kills}</div>
+                <div className="text-base font-black text-rose-400">{hud.winner.kills}</div>
               </div>
               <div>
-                <div className="text-slate-400 text-[10px]">Parry chuẩn</div>
-                <div className="text-lg font-black text-amber-400">{hud.winner.parries}</div>
+                <div className="text-slate-400 text-[10px]">Parry</div>
+                <div className="text-base font-black text-amber-400">{hud.winner.parries}</div>
               </div>
               <div>
                 <div className="text-slate-400 text-[10px]">Sát thương</div>
-                <div className="text-lg font-black text-emerald-400">
+                <div className="text-base font-black text-emerald-400">
                   {hud.winner.damageDealt}
                 </div>
               </div>
@@ -547,7 +725,7 @@ export function App() {
             <button
               type="button"
               onClick={() => sceneRef.current?.resetMatch()}
-              className="mt-5 w-full flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 py-3 text-sm font-black text-slate-950 shadow-lg shadow-amber-500/30 active:scale-95 transition-all"
+              className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 py-2.5 text-xs font-black text-slate-950 shadow-lg active:scale-95"
             >
               <RotateCcw className="h-4 w-4" />
               <span>BẮT ĐẦU TRẬN 60 BOT MỚI</span>
