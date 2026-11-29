@@ -1,11 +1,22 @@
 import * as THREE from 'three';
 import type { Water } from 'three/examples/jsm/objects/Water.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { assetManager, ENV_MODEL_PATHS } from '../engine/AssetManager';
+import {
+  buildLootDropMesh3D,
+  createFighterRig3D,
+  FighterRig3D,
+  resetFrameCloneBudget,
+  updateFighterRig3D,
+} from '../engine/CharacterFactory';
+import {
+  buildDetailedGroundMesh,
+  getLocationName,
+  LANDMARK_ZONES,
+  populateWorldArchitecture3D,
+  resolveRiverCollision,
+} from '../engine/TerrainBuilder';
+import { VFXManager } from '../engine/VFXManager';
 import { NebulaVfxEngine } from './nebulaFx';
-import { preloadAllGLBModels } from './glbAssets';
 import { autoDebug } from './autoDebug';
 import {
   BOT_COUNT,
@@ -53,22 +64,15 @@ import {
   StormZone,
   WaterPool,
 } from './types';
-import { AIActions, updateBotAI } from './ai';
+import {
+  AIActions,
+  COMBO_BREAKER_DASH_DIST,
+  evaluateComboBreaker,
+  MIN_SOLO_SEPARATION_PX,
+  resetComboBreakerState,
+  updateBotAI,
+} from './CombatAI';
 import { soundFX } from './sound';
-import {
-  buildLootDropMesh3D,
-  createFighterRig3D,
-  FighterRig3D,
-  updateFighterRig3D,
-  resetFrameCloneBudget,
-} from './models3d';
-import {
-  buildDetailedGroundMesh,
-  getLocationName,
-  LANDMARK_ZONES,
-  populateWorldArchitecture3D,
-  resolveRiverCollision,
-} from './worldBuilder3d';
 import { tiktokCaster } from './caster';
 
 interface FloatingText2D {
@@ -131,8 +135,7 @@ function clamp(v: number, min: number, max: number): number {
 export class Arena3DEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private vfx: VFXManager;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
@@ -260,9 +263,9 @@ export class Arena3DEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
@@ -282,12 +285,12 @@ export class Arena3DEngine {
     this.overlayCtx = this.overlayCanvas.getContext('2d')!;
     this.resizeOverlay();
 
-    // 3. Bright Daylight Sky & Ultra-Light Clear Mist (NO dark background!)
+    // 3. Cinematic Wuxia Daylight Sky & Horizon Depth Mist (FogExp2)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.FogExp2(0xdff2ff, 0.00004);
+    this.scene.background = new THREE.Color(0x9bd0f5);
+    this.scene.fog = new THREE.FogExp2(0xd8eefc, 0.000045);
 
-    // 4. Perspective Camera (55-degree MOBA Top-Down)
+    // 4. Perspective Camera (46-degree Heroic Wuxia View)
     this.camera = new THREE.PerspectiveCamera(
       44,
       window.innerWidth / window.innerHeight,
@@ -295,21 +298,21 @@ export class Arena3DEngine {
       7200
     );
 
-    // 5. Balanced Eye-Friendly Lighting: Ambient(0.45) + Hemisphere(0xbcd4e6, 0x3b5323, 0.65) + Directional(0xfff0d4, 1.35)
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+    // 5. Cinematic Wuxia Daylight Lighting (2048px PCFShadowMap + Sky/Earth Hemisphere)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
     this.scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xbcd4e6, 0x3b5323, 0.65);
+    const hemiLight = new THREE.HemisphereLight(0xb8d8f8, 0x6b5b45, 0.72);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff0d4, 1.35);
-    this.sunLight.position.set(MAP_SIZE / 2 + 520, 880, MAP_SIZE / 2 + 380);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.42);
+    this.sunLight.position.set(MAP_SIZE / 2 + 540, 880, MAP_SIZE / 2 + 420);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
     this.sunLight.shadow.camera.near = 100;
-    this.sunLight.shadow.camera.far = 2600;
-    const d = 1050;
+    this.sunLight.shadow.camera.far = 2800;
+    const d = 1150;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -319,34 +322,23 @@ export class Arena3DEngine {
     this.scene.add(this.sunLight.target);
 
     // Subtle warm accent rim light following camera focus
-    this.heroFillLight = new THREE.PointLight(0xffe0a3, 200, 680, 1.5);
+    this.heroFillLight = new THREE.PointLight(0xffe0a3, 180, 680, 1.5);
     this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Selective Explosive Glow Bloom (strength 0.68, radius 0.38, threshold 0.85)
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.68,
-      0.38,
-      0.85
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
-
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
+
+    // 5B. Stage 5 Modular VFXManager (UnrealBloomPass strength=0.42, radius=0.28, threshold=0.90 + OutputPass)
+    this.vfx = new VFXManager(this.renderer, this.scene, this.camera, this.fxGroup, dpr);
     this.nebulaFx = new NebulaVfxEngine(this.scene);
-    preloadAllGLBModels();
+    assetManager.preloadAll();
 
     autoDebug.install();
     this.unsubDegrade = autoDebug.onDegrade(() => {
       this.renderer.shadowMap.enabled = false;
       this.renderer.setPixelRatio(1.0);
-      this.composer.setPixelRatio(1.0);
+      this.vfx.setSize(window.innerWidth, window.innerHeight, 1.0);
     });
 
     // 6. Build Ground Plane, 3D Weather & 3 Multi-Zone Storm Walls
@@ -456,9 +448,7 @@ export class Arena3DEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.vfx.setSize(w, h, Math.min(dpr, 1.5));
     this.resizeOverlay();
   }
 
@@ -670,6 +660,8 @@ export class Arena3DEngine {
     this.hitStopTimer = 0;
     this.cameraShakeTimer = 0;
     this.ultDarkenTimer = 0;
+    this.vfx.clear();
+    resetComboBreakerState();
 
     // 1. Build 16,000x16,000 Bright Daylight Terrain (River, 4 Bridges, 24 Open Houses, Mountains!)
     const built = populateWorldArchitecture3D(this.worldGroup);
@@ -932,20 +924,17 @@ export class Arena3DEngine {
 
     const col = lootKind === 'scroll' ? 0xfacc15 : RARITY_CONFIGS[rarity].color;
     const grp = new THREE.Group();
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(36, 22, 26),
-      new THREE.MeshStandardMaterial({ color: 0x5c3419, roughness: 0.45 })
-    );
-    box.position.y = 11;
-    box.castShadow = true;
-    grp.add(box);
 
-    const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(39, 6, 29),
-      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9 })
-    );
-    trim.position.y = 21;
-    grp.add(trim);
+    // Real 3D Treasure Chest GLB (/models/env/chest.glb from Sketchfab — zero primitive BoxGeometry!)
+    void assetManager.loadGLB(ENV_MODEL_PATHS.chest).then((asset) => {
+      if (!asset || !grp.parent) return;
+      const cloned = asset.scene.clone(true);
+      const rawH = Math.max(asset.size.y, 0.1);
+      const sc = 36 / rawH;
+      cloned.scale.setScalar(sc);
+      cloned.position.y = -asset.bounds.min.y * sc;
+      grp.add(cloned);
+    });
 
     // Glowing Ground Ring & Loot Beam for high visibility across the map!
     const baseRing = new THREE.Mesh(
@@ -2046,7 +2035,7 @@ export class Arena3DEngine {
 
     this.updateCamera(delta);
     this.update3DVisuals(delta, now * 0.001);
-    this.composer.render();
+    this.vfx.render();
     this.render2DOverlay();
 
     autoDebug.recordFrame(
@@ -2459,7 +2448,7 @@ export class Arena3DEngine {
         if (!b.alive) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const minDist = Math.max(140, a.radius + b.radius);
+        const minDist = Math.max(MIN_SOLO_SEPARATION_PX, a.radius + b.radius);
         const d2 = dx * dx + dy * dy;
         if (d2 < minDist * minDist && d2 > 0.01) {
           const d = Math.sqrt(d2);
@@ -3074,8 +3063,29 @@ export class Arena3DEngine {
 
     const targetHasHyperArmor = target.attack !== null && target.attack.hyperArmor;
     if (!targetHasHyperArmor) {
+      const breaker = evaluateComboBreaker(target, performance.now(), attacker.x, attacker.y);
+      if (breaker.triggered) {
+        // Stage 6 Anti-Stunlock & Combo Breaker: 1.2s ccImmunity + automatic 220px Escape Dash!
+        target.x = clamp(
+          target.x + Math.cos(breaker.escapeAngle) * COMBO_BREAKER_DASH_DIST,
+          80,
+          MAP_SIZE - 80
+        );
+        target.y = clamp(
+          target.y + Math.sin(breaker.escapeAngle) * COMBO_BREAKER_DASH_DIST,
+          80,
+          MAP_SIZE - 80
+        );
+        if (this.isNearCamera(target.x, target.y)) {
+          this.spawnAfterimages3D(target, breaker.escapeAngle);
+          this.vfx.spawnShockwave(target.x, target.y, 110, 0xfacc15, 340);
+          this.spawnFloatingText(target.x, target.y, 'PHÁ VÂY!', '#facc15', 14, 620);
+        }
+        return;
+      }
+
       target.attack = null;
-      const staggerMs = atk.knockUp ? STAGGER_KNOCKUP_MS : STAGGER_LIGHT_MS;
+      const staggerMs = atk.knockUp ? Math.min(STAGGER_KNOCKUP_MS, 240) : STAGGER_LIGHT_MS;
       target.staggerTimer = Math.max(target.staggerTimer, staggerMs);
       const knockAngle = Math.atan2(target.y - attacker.y, target.x - attacker.x);
       target.x += Math.cos(knockAngle) * (atk.knockUp ? 22 : 9);
@@ -3435,9 +3445,9 @@ export class Arena3DEngine {
       this.camZ += (targetFighter.y + this.lookAheadZ - this.camZ) * lerp;
     }
 
-    // 48-Degree Heroic Camera Angle (atan2(445, 400) ≈ 48° — clearly shows faces, hair, outfits & GLB weapons!)
-    const camHeight = 445 / this.currentZoom;
-    const camBackZ = 400 / this.currentZoom;
+    // 46-Degree Heroic Camera Angle (atan2(435, 420) ≈ 46.0° — full view of faces, armor, weapons & terrain!)
+    const camHeight = 435 / this.currentZoom;
+    const camBackZ = 420 / this.currentZoom;
 
     let shakeX = 0;
     let shakeZ = 0;
@@ -3449,7 +3459,7 @@ export class Arena3DEngine {
     }
 
     this.camera.position.set(this.camX + shakeX, camHeight, this.camZ + camBackZ + shakeZ);
-    this.camera.lookAt(this.camX + shakeX * 0.4, 32, this.camZ + shakeZ * 0.4);
+    this.camera.lookAt(this.camX + shakeX * 0.4, 36, this.camZ + shakeZ * 0.4);
 
     this.sunLight.position.set(this.camX + 420, 760, this.camZ + 320);
     this.sunLight.target.position.set(this.camX, 0, this.camZ);
@@ -3459,8 +3469,9 @@ export class Arena3DEngine {
   private update3DVisuals(dtMs: number, nowSec: number): void {
     resetFrameCloneBudget();
     this.nebulaFx.update(dtMs / 1000);
+    this.vfx.update(dtMs);
 
-    // 1. Update 60 Rigged 3D GLB Warriors (Frustum Culling + 60Hz/4-Group Mixer Throttling)
+    // 1. Update 60 Rigged 3D GLB Warriors (60Hz for 16 nearest, 4-group staggered for distant!)
     const animDtSec = Math.min(dtMs / 1000, 0.05);
     this.updateWeather3D(animDtSec, nowSec);
 
@@ -3478,19 +3489,39 @@ export class Arena3DEngine {
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(this.daySkyColor).lerp(this.ultSkyColor, t * 0.65);
       }
-      this.sunLight.intensity = 1.35 - t * 0.52;
-    } else if (this.sunLight.intensity < 1.34) {
-      this.sunLight.intensity = 1.35;
+      this.sunLight.intensity = 1.42 - t * 0.52;
+    } else if (this.sunLight.intensity < 1.41) {
+      this.sunLight.intensity = 1.42;
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.copy(this.daySkyColor);
       }
+    }
+
+    // Identify 16 nearest alive fighters for 60Hz AnimationMixer updates
+    const distPairs: Array<{ f: Fighter; dist: number }> = [];
+    for (const f of this.fighters) {
+      if (!f.alive) continue;
+      distPairs.push({ f, dist: Math.hypot(f.x - this.camX, f.y - this.camZ) });
+    }
+    distPairs.sort((a, b) => a.dist - b.dist);
+    const highPriorityIds = new Set<number>();
+    for (let i = 0; i < Math.min(16, distPairs.length); i++) {
+      highPriorityIds.add(distPairs[i].f.id);
     }
 
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
       if (rig) {
         const distToCam = Math.hypot(f.x - this.camX, f.y - this.camZ);
-        updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec, animDtSec, distToCam);
+        updateFighterRig3D(
+          rig,
+          f,
+          f.id === this.focusedBotId,
+          nowSec,
+          animDtSec,
+          distToCam,
+          highPriorityIds.has(f.id)
+        );
       }
     }
 
