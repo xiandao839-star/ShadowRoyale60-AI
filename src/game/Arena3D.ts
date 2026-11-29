@@ -249,7 +249,7 @@ export class Arena3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.4;
+    this.renderer.toneMappingExposure = 0.85;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
@@ -282,14 +282,14 @@ export class Arena3DEngine {
       7200
     );
 
-    // 5. High-Brightness Daylight Lighting: Ambient(1.2) + Hemisphere(0xdff4ff, 0x7cb342, 1.3) + Directional(0xfff5e0, 2.0)
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+    // 5. Balanced Eye-Friendly Lighting: Ambient(0.45) + Hemisphere(0xbcd4e6, 0x3b5323, 0.65) + Directional(0xfff0d4, 1.35)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
     this.scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x7cb342, 1.3);
+    const hemiLight = new THREE.HemisphereLight(0xbcd4e6, 0x3b5323, 0.65);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.0);
+    this.sunLight = new THREE.DirectionalLight(0xfff0d4, 1.35);
     this.sunLight.position.set(MAP_SIZE / 2 + 520, 880, MAP_SIZE / 2 + 380);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
@@ -599,16 +599,16 @@ export class Arena3DEngine {
     this.finalStormX = clamp(pickedFinal.x, 1800, MAP_SIZE - 1800);
     this.finalStormY = clamp(pickedFinal.y, 1800, MAP_SIZE - 1800);
 
-    // Bo #1 starts with 8000px radius covering the ENTIRE 16,000x16,000 map!
+    // Bo #1 starts with 8000px radius covering the ENTIRE 16,000x16,000 map for the first 60 seconds!
     this.stormZones = [
       {
         id: 1,
         x: MAP_SIZE / 2,
         y: MAP_SIZE / 2,
         radius: 8000,
-        targetX: this.finalStormX,
-        targetY: this.finalStormY,
-        targetRadius: 5600,
+        targetX: MAP_SIZE / 2,
+        targetY: MAP_SIZE / 2,
+        targetRadius: 8000,
       },
     ];
     this.stormPhase = 1;
@@ -782,6 +782,8 @@ export class Arena3DEngine {
         lastEnemyX: sx,
         lastEnemyY: sy,
         aggroMemoryTimer: 0,
+        inDuelWith: null,
+        isDueling: false,
       };
       this.fighters.push(fighter);
 
@@ -1293,18 +1295,20 @@ export class Arena3DEngine {
     durationMs = 520
   ): void {
     const recent = this.floatingTexts.filter(
-      (ft) => Math.hypot(ft.x - x, ft.z - z) < 40 && ft.life > ft.maxLife * 0.5
+      (ft) => Math.hypot(ft.x - x, ft.z - z) < 55 && ft.life > ft.maxLife * 0.5
     );
     if (recent.length >= 2) return;
     if (this.floatingTexts.length > 36) this.floatingTexts.shift();
+    const sideDir = recent.length % 2 === 0 ? -1 : 1;
+    const sideOffset = sideDir * (30 + Math.random() * 18);
     this.floatingTexts.push({
-      x,
-      y: 54 + recent.length * 16,
+      x: x + sideOffset,
+      y: 48 + recent.length * 12,
       z,
-      vy: 38,
+      vy: 34,
       msg,
       color,
-      fontSize,
+      fontSize: Math.max(7, Math.round(fontSize * 0.65)),
       life: durationMs,
       maxLife: durationMs,
     });
@@ -1729,63 +1733,70 @@ export class Arena3DEngine {
     const dtSec = dtMs / 1000;
     this.matchTimeSec += dtSec;
 
-    // 1. ECCENTRIC RANDOM MULTI-ZONE STORM (65s per phase = ~5.5 min match!)
-    this.stormTimer += dtSec;
-    if (this.stormTimer >= 65 && this.stormPhase < 5) {
-      this.stormTimer = 0;
-      this.stormPhase++;
-      if (this.stormPhase === 2) {
-        // Split into 3 eccentric safe zones or shift strongly off-center
-        const z1x = 3400 + Math.random() * 2400;
-        const z1y = 3000 + Math.random() * 2200;
-        const z2x = 10400 + Math.random() * 2600;
-        const z2y = 3000 + Math.random() * 2200;
-        this.stormZones = [
-          {
-            id: 1,
-            x: this.stormZones[0]?.x ?? MAP_SIZE / 2,
-            y: this.stormZones[0]?.y ?? MAP_SIZE / 2,
-            radius: this.stormZones[0]?.radius ?? 6200,
-            targetX: this.finalStormX,
-            targetY: this.finalStormY,
-            targetRadius: 3100,
-          },
-          { id: 2, x: z1x, y: z1y, radius: 3400, targetX: z1x, targetY: z1y, targetRadius: 2400 },
-          { id: 3, x: z2x, y: z2y, radius: 3400, targetX: z2x, targetY: z2y, targetRadius: 2400 },
-        ];
-      } else if (this.stormPhase === 3) {
-        for (const z of this.stormZones) {
-          z.targetX = this.finalStormX;
-          z.targetY = this.finalStormY;
-          z.targetRadius = 1850;
-        }
-      } else if (this.stormPhase === 4) {
-        const lead = this.stormZones[0];
-        this.stormZones = [
-          {
-            id: 1,
-            x: lead ? lead.x : this.finalStormX,
-            y: lead ? lead.y : this.finalStormY,
-            radius: lead ? Math.max(lead.radius, 1800) : 1850,
-            targetX: this.finalStormX,
-            targetY: this.finalStormY,
-            targetRadius: 850,
-          },
-        ];
-      } else if (this.stormPhase === 5 && this.stormZones[0]) {
+    // 1. BATTLE ROYALE STORM: 0:00 - 1:00 Bo #1 covers 100% map (8000px, NO SHRINK!); shrinks after 60s!
+    if (this.matchTimeSec >= 60) {
+      if (this.stormPhase === 1 && this.stormZones[0] && this.stormZones[0].targetRadius > 4500) {
         this.stormZones[0].targetX = this.finalStormX;
         this.stormZones[0].targetY = this.finalStormY;
-        this.stormZones[0].targetRadius = 240;
+        this.stormZones[0].targetRadius = 4500;
+        tiktokCaster.trigger('storm', { phase: 1 });
       }
-      tiktokCaster.trigger('storm', { phase: this.stormPhase });
-    }
+      this.stormTimer += dtSec;
+      if (this.stormTimer >= 60 && this.stormPhase < 5) {
+        this.stormTimer = 0;
+        this.stormPhase++;
+        if (this.stormPhase === 2) {
+          const z1x = 3400 + Math.random() * 2400;
+          const z1y = 3000 + Math.random() * 2200;
+          const z2x = 10400 + Math.random() * 2600;
+          const z2y = 3000 + Math.random() * 2200;
+          this.stormZones = [
+            {
+              id: 1,
+              x: this.stormZones[0]?.x ?? MAP_SIZE / 2,
+              y: this.stormZones[0]?.y ?? MAP_SIZE / 2,
+              radius: this.stormZones[0]?.radius ?? 4500,
+              targetX: this.finalStormX,
+              targetY: this.finalStormY,
+              targetRadius: 3100,
+            },
+            { id: 2, x: z1x, y: z1y, radius: 3400, targetX: z1x, targetY: z1y, targetRadius: 2400 },
+            { id: 3, x: z2x, y: z2y, radius: 3400, targetX: z2x, targetY: z2y, targetRadius: 2400 },
+          ];
+        } else if (this.stormPhase === 3) {
+          for (const z of this.stormZones) {
+            z.targetX = this.finalStormX;
+            z.targetY = this.finalStormY;
+            z.targetRadius = 1850;
+          }
+        } else if (this.stormPhase === 4) {
+          const lead = this.stormZones[0];
+          this.stormZones = [
+            {
+              id: 1,
+              x: lead ? lead.x : this.finalStormX,
+              y: lead ? lead.y : this.finalStormY,
+              radius: lead ? Math.max(lead.radius, 1800) : 1850,
+              targetX: this.finalStormX,
+              targetY: this.finalStormY,
+              targetRadius: 850,
+            },
+          ];
+        } else if (this.stormPhase === 5 && this.stormZones[0]) {
+          this.stormZones[0].targetX = this.finalStormX;
+          this.stormZones[0].targetY = this.finalStormY;
+          this.stormZones[0].targetRadius = 240;
+        }
+        tiktokCaster.trigger('storm', { phase: this.stormPhase });
+      }
 
-    for (const z of this.stormZones) {
-      if (z.radius > z.targetRadius) {
-        z.radius = Math.max(z.targetRadius, z.radius - 42 * dtSec);
+      for (const z of this.stormZones) {
+        if (z.radius > z.targetRadius) {
+          z.radius = Math.max(z.targetRadius, z.radius - 42 * dtSec);
+        }
+        z.x += (z.targetX - z.x) * 0.2 * dtSec;
+        z.y += (z.targetY - z.y) * 0.2 * dtSec;
       }
-      z.x += (z.targetX - z.x) * 0.2 * dtSec;
-      z.y += (z.targetY - z.y) * 0.2 * dtSec;
     }
 
     // 1B. Continuous Context-Aware Narration every ~4.6s (tracks focusedBot OR Free Camera viewport center!)
@@ -1817,7 +1828,30 @@ export class Arena3DEngine {
       }
     }
 
-    // 2. Player Movement
+    // 2. Player Movement & 1v1 Duel Lock Sync
+    let currentAliveCount = 0;
+    for (const f of this.fighters) {
+      if (f.alive) currentAliveCount++;
+    }
+    const freeForAll = this.stormPhase >= 5 && currentAliveCount < 5;
+    for (const f of this.fighters) {
+      if (!f.alive) continue;
+      if (freeForAll) {
+        f.inDuelWith = null;
+        f.isDueling = false;
+      } else if (f.inDuelWith !== null) {
+        const partner = this.fighters.find((p) => p.id === f.inDuelWith && p.alive);
+        if (!partner || partner.inDuelWith !== f.id || Math.hypot(f.x - partner.x, f.y - partner.y) > 720) {
+          f.inDuelWith = null;
+          f.isDueling = false;
+        } else {
+          f.isDueling = true;
+        }
+      } else {
+        f.isDueling = false;
+      }
+    }
+
     if (this.cameraMode === 'player' && this.playerBotId !== null) {
       const player = this.fighters.find((f) => f.id === this.playerBotId && f.alive);
       if (player) this.handlePlayerMove(player);
@@ -1837,6 +1871,8 @@ export class Arena3DEngine {
       stormZones: this.stormZones,
       bridges: this.bridges,
       matchTimeSec: this.matchTimeSec,
+      stormPhase: this.stormPhase,
+      aliveCount: currentAliveCount,
     };
     const aiActions: AIActions = {
       startAttack: this.startAttack,
@@ -2605,6 +2641,15 @@ export class Arena3DEngine {
     victim.alive = false;
     victim.hp = 0;
     victim.attack = null;
+    if (victim.inDuelWith !== null) {
+      const duelPartner = this.fighters.find((f) => f.id === victim.inDuelWith);
+      if (duelPartner && duelPartner.inDuelWith === victim.id) {
+        duelPartner.inDuelWith = null;
+        duelPartner.isDueling = false;
+      }
+      victim.inDuelWith = null;
+      victim.isDueling = false;
+    }
 
     if (victim.ultimateId || Math.random() < 0.45) {
       this.spawnScroll(

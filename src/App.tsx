@@ -339,8 +339,8 @@ export function App() {
             <div className="text-[10px] leading-tight">
               <div className="font-bold text-rose-400">Bo #{hud.stormPhase}</div>
               <div className="text-slate-400 font-mono">
-                {hud.matchTimeSec < 45 ? (
-                  <span className="text-emerald-300 font-bold">Loot {45 - hud.matchTimeSec}s</span>
+                {hud.matchTimeSec < 60 ? (
+                  <span className="text-emerald-300 font-bold">Loot {60 - hud.matchTimeSec}s</span>
                 ) : (
                   formatTime(hud.matchTimeSec)
                 )}

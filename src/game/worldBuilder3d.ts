@@ -216,30 +216,30 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const cx = texSize / 2;
   const cy = texSize / 2;
 
-  // 1. Bright Sunlit Grass Base (#6ab04c)
-  ctx.fillStyle = '#6ab04c';
+  // 1. Natural Moss Green Grass Base (#3d6b35)
+  ctx.fillStyle = '#3d6b35';
   ctx.fillRect(0, 0, texSize, texSize);
 
-  // Lush sunlit grass patches
+  // Subtle moss grass patches
   for (let i = 0; i < 1200; i++) {
     const rx = (i * 419 + 37) % texSize;
     const ry = (i * 823 + 91) % texSize;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(134, 210, 94, 0.32)' : 'rgba(86, 152, 58, 0.22)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(78, 128, 62, 0.28)' : 'rgba(46, 84, 38, 0.26)';
     ctx.beginPath();
     ctx.arc(rx, ry, 14 + (i % 28), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // ZONE 1: Thôn Trấn Cổ Mái Ngói (NW Bright Sunlit Cobblestone #eae2d3)
-  ctx.fillStyle = '#eae2d3';
+  // ZONE 1: Thôn Trấn Cổ Mái Ngói (Ancient Grey Stone #6e7378)
+  ctx.fillStyle = '#6e7378';
   ctx.beginPath();
   ctx.arc(3600 * scale, 3200 * scale, 2250 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#c4b59b';
+  ctx.strokeStyle = '#52575c';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // ZONE 2: Đỉnh Kiếm Các (NE Bright Rocky Mountain Terrace)
+  // ZONE 2: Đỉnh Kiếm Các (NE Ancient Grey Mountain Terrace)
   const mtGrad = ctx.createRadialGradient(
     12400 * scale,
     3100 * scale,
@@ -248,15 +248,15 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     3100 * scale,
     2400 * scale
   );
-  mtGrad.addColorStop(0, '#eae2d3');
-  mtGrad.addColorStop(0.55, '#c2c8cc');
-  mtGrad.addColorStop(1, 'rgba(106, 176, 76, 0)');
+  mtGrad.addColorStop(0, '#6e7378');
+  mtGrad.addColorStop(0.55, '#555a60');
+  mtGrad.addColorStop(1, 'rgba(61, 107, 53, 0)');
   ctx.fillStyle = mtGrad;
   ctx.beginPath();
   ctx.arc(12400 * scale, 3100 * scale, 2400 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // ZONE 3: Rừng Trúc Sương Mù (SE Vibrant Emerald Bamboo Forest)
+  // ZONE 3: Rừng Trúc Sương Mù (SE Deep Emerald Bamboo Forest)
   const bamGrad = ctx.createRadialGradient(
     12400 * scale,
     12200 * scale,
@@ -265,25 +265,25 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     12200 * scale,
     2600 * scale
   );
-  bamGrad.addColorStop(0, '#3b8c52');
-  bamGrad.addColorStop(0.7, '#4fa362');
-  bamGrad.addColorStop(1, 'rgba(106, 176, 76, 0)');
+  bamGrad.addColorStop(0, '#2c5e3a');
+  bamGrad.addColorStop(0.7, '#356840');
+  bamGrad.addColorStop(1, 'rgba(61, 107, 53, 0)');
   ctx.fillStyle = bamGrad;
   ctx.beginPath();
   ctx.arc(12400 * scale, 12200 * scale, 2600 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // ZONE 4: Doanh Trại Quân Nhu (SW Warm Sunlit Terracotta Earth)
-  ctx.fillStyle = '#d6a472';
+  // ZONE 4: Doanh Trại Quân Nhu (SW Warm Muted Dirt #7c5e42)
+  ctx.fillStyle = '#7c5e42';
   ctx.beginPath();
   ctx.arc(3800 * scale, 12200 * scale, 2000 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#f59e0b';
+  ctx.strokeStyle = '#5c432c';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // Bright Stone Roads connecting all 6 zones (#eae2d3)
-  ctx.strokeStyle = 'rgba(234, 226, 211, 0.88)';
+  // Warm Dirt Roads connecting all 6 zones (#7c5e42)
+  ctx.strokeStyle = 'rgba(124, 94, 66, 0.88)';
   ctx.lineWidth = 24;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -295,11 +295,11 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   ctx.lineTo(3800 * scale, 12200 * scale);
   ctx.stroke();
 
-  // ZONE 5: Winding Crystal Turquoise River (Sông Lớn & Hồ Sen)
+  // ZONE 5: Winding River (Sông Lớn & Hồ Sen)
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // Warm sandy riverbanks
-  ctx.strokeStyle = '#efe2be';
+  // Warm muted dirt riverbanks (#7c5e42)
+  ctx.strokeStyle = '#7c5e42';
   ctx.lineWidth = 540 * scale;
   ctx.beginPath();
   RIVER_WAYPOINTS.forEach(([wx, wy], i) => {
@@ -339,21 +339,21 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     }
   }
 
-  // ZONE 6: Quảng Trường Thiên Đàn (Bright Sunlit Stone Paving #eae2d3)
-  ctx.fillStyle = '#eae2d3';
+  // ZONE 6: Quảng Trường Thiên Đàn (Ancient Grey Stone Paving #6e7378)
+  ctx.fillStyle = '#6e7378';
   ctx.beginPath();
   ctx.arc(cx, cy, 1850 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#d97706';
+  ctx.strokeStyle = '#92400e';
   ctx.lineWidth = 5;
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(cx, cy, 1180 * scale, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Bright Yin-Yang emblem in center
+  // Muted Yin-Yang emblem in center
   const yyR = 320 * scale;
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#cbd5e1';
   ctx.beginPath();
   ctx.arc(cx, cy, yyR, 0, Math.PI * 2);
   ctx.fill();

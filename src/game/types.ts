@@ -207,6 +207,8 @@ export interface Fighter {
   lastEnemyX: number;
   lastEnemyY: number;
   aggroMemoryTimer: number;
+  inDuelWith: number | null;
+  isDueling: boolean;
 }
 
 export interface Obstacle {

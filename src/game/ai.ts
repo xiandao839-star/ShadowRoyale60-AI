@@ -28,6 +28,8 @@ export interface AIWorldView {
   stormZones: StormZone[];
   bridges: BridgeRect[];
   matchTimeSec: number;
+  stormPhase: number;
+  aliveCount: number;
 }
 
 export interface AIActions {
@@ -174,24 +176,75 @@ export function updateBotAI(
     }
   }
 
+  const freeForAll = world.stormPhase >= 5 && world.aliveCount < 5;
+
   // Find nearest visible enemy (completely skipped when ignoreEnemies = true!)
   let nearestEnemy: Fighter | null = null;
   let nearestEnemyDistSq = 860 * 860;
+  let nearestDuelBlocker: Fighter | null = null;
+  let nearestDuelBlockerD2 = 450 * 450;
 
   if (!ignoreEnemies) {
-    for (let i = 0; i < world.fighters.length; i++) {
-      const other = world.fighters[i];
-      if (!other.alive || other.id === bot.id) continue;
-
-      const d2 = distSq(bot.x, bot.y, other.x, other.y);
-      if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 175 * 175) {
-        continue;
-      }
-      if (d2 < nearestEnemyDistSq) {
-        nearestEnemyDistSq = d2;
-        nearestEnemy = other;
+    if (!freeForAll && bot.isDueling && bot.inDuelWith !== null) {
+      // Locked in 1v1 Solo Duel: focus exclusively on duel opponent!
+      const partner = world.fighters.find((f) => f.alive && f.id === bot.inDuelWith) ?? null;
+      if (partner) {
+        nearestEnemy = partner;
+        nearestEnemyDistSq = distSq(bot.x, bot.y, partner.x, partner.y);
+      } else {
+        bot.inDuelWith = null;
+        bot.isDueling = false;
       }
     }
+
+    if (!nearestEnemy) {
+      for (let i = 0; i < world.fighters.length; i++) {
+        const other = world.fighters[i];
+        if (!other.alive || other.id === bot.id) continue;
+
+        const d2 = distSq(bot.x, bot.y, other.x, other.y);
+        if (!freeForAll && other.isDueling) {
+          if (d2 < nearestDuelBlockerD2) {
+            nearestDuelBlockerD2 = d2;
+            nearestDuelBlocker = other;
+          }
+          continue; // Respect active 1v1 duel!
+        }
+
+        if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 175 * 175) {
+          continue;
+        }
+        if (d2 < nearestEnemyDistSq) {
+          nearestEnemyDistSq = d2;
+          nearestEnemy = other;
+        }
+      }
+
+      // Engage & Lock 1v1 Solo Duel when both are available and within 380px
+      if (
+        !freeForAll &&
+        !bot.isDueling &&
+        nearestEnemy &&
+        !nearestEnemy.isDueling &&
+        nearestEnemyDistSq < 380 * 380 &&
+        (nearestEnemy.weapons[0] !== null || nearestEnemy.weapons[1] !== null)
+      ) {
+        bot.inDuelWith = nearestEnemy.id;
+        bot.isDueling = true;
+        nearestEnemy.inDuelWith = bot.id;
+        nearestEnemy.isDueling = true;
+      }
+    }
+  }
+
+  // Respect ongoing 1v1 duels: stay at least 450px away if not in a duel
+  if (!freeForAll && !bot.isDueling && nearestDuelBlocker && (!nearestEnemy || nearestEnemyDistSq > 420 * 420)) {
+    const awayAngle = Math.atan2(bot.y - nearestDuelBlocker.y, bot.x - nearestDuelBlocker.x);
+    bot.facing = awayAngle;
+    bot.vx = Math.cos(awayAngle) * moveSpd;
+    bot.vy = Math.sin(awayAngle) * moveSpd;
+    bot.aiIntention = 'Tôn trọng kèo 1v1';
+    return;
   }
 
   const enemyDist = nearestEnemy ? Math.sqrt(nearestEnemyDistSq) : Infinity;
