@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { NebulaVfxEngine } from './nebulaFx';
 import {
   BOT_COUNT,
   CLASS_CONFIGS,
@@ -221,6 +222,7 @@ export class Arena3DEngine {
   private onHudUpdate: (snap: HudSnapshot) => void;
   private winnerSnapshot: HudSnapshot['winner'] = null;
   private destroyed = false;
+  private nebulaFx: NebulaVfxEngine;
 
   // Reusable geometries for dynamic VFX
   private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
@@ -324,6 +326,7 @@ export class Arena3DEngine {
 
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
+    this.nebulaFx = new NebulaVfxEngine(this.scene);
 
     // 6. Build Ground Plane & 3 Multi-Zone Storm Walls
     this.buildBrightGround();
@@ -1728,6 +1731,9 @@ export class Arena3DEngine {
     projGroup.rotation.y = Math.PI / 2 - angle;
     this.fxGroup.add(projGroup);
     this.projMeshes.set(id, projGroup);
+    if (this.isNearCamera(px, py)) {
+      this.nebulaFx.emitWeaponBurst(owner.classId, px, py, angle, kind === 'ult_arrow');
+    }
   }
 
   private triggerParry = (f: Fighter): void => {
@@ -2519,8 +2525,15 @@ export class Arena3DEngine {
           return;
         }
 
-        // ANIME / TIÊN HIỆP CLASS-SPECIFIC MULTI-LAYER VFX!
+        // ANIME / TIÊN HIỆP CLASS-SPECIFIC MULTI-LAYER + THREE-NEBULA VFX!
         if (this.isNearCamera(attacker.x, attacker.y)) {
+          this.nebulaFx.emitWeaponBurst(
+            wClass === 'unarmed' ? attacker.classId : wClass,
+            attacker.x,
+            attacker.y,
+            atk.angle,
+            atk.kind !== 'light'
+          );
           if (wClass === 'sword') {
             // Fiery Gold-Red Dual Crescent Sword-Qi!
             this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xff3b00);
@@ -2556,6 +2569,28 @@ export class Arena3DEngine {
             const tipX = attacker.x + Math.cos(atk.angle) * atk.range;
             const tipY = attacker.y + Math.sin(atk.angle) * atk.range;
             this.spawnRing3D(tipX, tipY, 64, 0x67e8f9, 260);
+          } else if (wClass === 'monk') {
+            // Cột sét vàng Hàng Ma Thiết Trượng!
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xfacc15);
+            const sx = attacker.x + Math.cos(atk.angle) * (atk.range * 0.75);
+            const sy = attacker.y + Math.sin(atk.angle) * (atk.range * 0.75);
+            this.spawnRing3D(sx, sy, 88, 0xfacc15, 320);
+            if (atk.kind !== 'light') {
+              const bolt = new THREE.Mesh(
+                new THREE.CylinderGeometry(8, 18, 220, 10, 1, true),
+                new THREE.MeshBasicMaterial({
+                  color: 0xfacc15,
+                  transparent: true,
+                  opacity: 0.78,
+                  side: THREE.DoubleSide,
+                  blending: THREE.AdditiveBlending,
+                  depthWrite: false,
+                })
+              );
+              bolt.position.set(sx, 110, sy);
+              this.fxGroup.add(bolt);
+              this.slashes3D.push({ mesh: bolt, life: 280, maxLife: 280 });
+            }
           } else {
             // Unarmed Martial Fist Aura
             this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xf8fafc);
@@ -2642,6 +2677,7 @@ export class Arena3DEngine {
     if (this.isNearCamera(midX, midY)) {
       this.spawnPrismaticParryBurst(midX, midY);
       this.spawnParrySparks3D(midX, midY);
+      this.nebulaFx.emitParryBurst(midX, midY);
       this.spawnAfterimages3D(defender, pushAngle + Math.PI * 0.5);
       const popLabel = defender.dodgeChain >= 2 ? `NÉ CHUẨN x${defender.dodgeChain}!` : 'PARRY!';
       this.spawnFloatingText(midX, midY, popLabel, '#facc15', 14, 520);
@@ -3115,7 +3151,9 @@ export class Arena3DEngine {
   }
 
   private update3DVisuals(dtMs: number, nowSec: number): void {
-    // 1. Update 60 3D Warrior Rigs
+    this.nebulaFx.update(dtMs / 1000);
+
+    // 1. Update 60 2.5D Billboard Warrior Rigs
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
       if (rig) updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec);
@@ -3467,6 +3505,7 @@ export class Arena3DEngine {
     this.renderer.domElement.removeEventListener('pointercancel', this.onPointerUp);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.nebulaFx.destroy();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode) {
       this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);

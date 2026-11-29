@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MAP_SIZE } from './constants';
+import { getArenaMapTexture } from './spriteAssets';
 import { BridgeRect, Bush, Campfire, Obstacle, RiverSegment, WaterPool } from './types';
 
 export interface ChestSpot {
@@ -453,6 +454,22 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     const [x2, y2] = RIVER_WAYPOINTS[i + 1];
     riverSegments.push({ x1, y1, x2, y2, halfWidth: 205 });
   }
+
+  // Central Mountain Arena (arena-map.png) in the heart of the 16,000x16,000 world!
+  const arenaPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(4200, 4200),
+    new THREE.MeshStandardMaterial({
+      map: getArenaMapTexture(),
+      transparent: true,
+      alphaTest: 0.05,
+      roughness: 0.85,
+      metalness: 0.05,
+    })
+  );
+  arenaPlane.rotation.x = -Math.PI / 2;
+  arenaPlane.position.set(MAP_SIZE / 2, 0.85, MAP_SIZE / 2);
+  arenaPlane.receiveShadow = true;
+  worldGroup.add(arenaPlane);
 
   const woodTex = createWoodTexture();
   const roofTex = createRedRoofTileTexture();

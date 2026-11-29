@@ -4,7 +4,8 @@ export type FighterClassId =
   | 'greatsword'
   | 'spear'
   | 'archer'
-  | 'tangmen';
+  | 'tangmen'
+  | 'monk';
 
 export type RarityId = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 

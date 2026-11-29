@@ -453,19 +453,20 @@ export function updateBotAI(
     const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
     bot.facing = angleToEnemy;
 
-    // WEAPON STATE MACHINE (280px threshold checked every ~0.15s)
+    // WEAPON STATE MACHINE (280px threshold + Post-Parry instant melee swap)
     if (activeSlot && otherSlot && bot.weaponSwapCooldown <= 0) {
       const otherIsRanged = CLASS_CONFIGS[otherSlot.classId].isRanged;
-      // > 280px -> Rút vũ khí tầm xa thực hiện Hit & Run!
-      if (enemyDist > 280 && !effectiveIsRanged && otherIsRanged) {
-        bot.aiIntention = 'Rút VK Tầm Xa (Hit & Run)';
-        actions.swapWeapon(bot, false, angleToEnemy);
+      const justParried = bot.parryTriggeredHit || bot.parryFlashTimer > 0;
+      // <= 280px OR vừa Parry xong -> Lập tức đổi sang vũ khí cận chiến lao vào chém combo!
+      if ((enemyDist <= 280 || justParried) && effectiveIsRanged && !otherIsRanged) {
+        bot.aiIntention = justParried ? 'Vừa Parry — Đổi VK áp sát!' : 'Đổi VK Chớp Nhoáng áp sát!';
+        actions.swapWeapon(bot, true, angleToEnemy);
         return;
       }
-      // <= 280px -> Lập tức kích hoạt Đổi Vũ Khí Chớp Nhoáng rút VK cận chiến!
-      if (enemyDist <= 280 && effectiveIsRanged && !otherIsRanged) {
-        bot.aiIntention = 'Đổi VK Chớp Nhoáng áp sát!';
-        actions.swapWeapon(bot, true, angleToEnemy);
+      // > 280px (và không vừa Parry) -> Rút vũ khí tầm xa thực hiện Hit & Run!
+      if (enemyDist > 280 && !justParried && !effectiveIsRanged && otherIsRanged) {
+        bot.aiIntention = 'Rút VK Tầm Xa (Hit & Run)';
+        actions.swapWeapon(bot, false, angleToEnemy);
         return;
       }
     }

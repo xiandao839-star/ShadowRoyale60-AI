@@ -353,6 +353,42 @@ export const CLASS_CONFIGS: Record<FighterClassId, ClassConfig> = {
       { key: 'F', name: 'Lướt Đặt Bẫy Khói Độc', desc: 'Lướt lùi thả bẫy khói độc tím-xanh', cooldown: 5.6 },
     ],
   },
+  monk: {
+    id: 'monk',
+    name: 'Cuồng Tăng',
+    weaponName: 'Hàng Ma Thiết Trượng',
+    isRanged: false,
+    color: 0xfacc15,
+    hex: '#facc15',
+    accentHex: '#fef08a',
+    cloakColor: 0x92400e,
+    maxHp: 2020,
+    maxStamina: 125,
+    moveSpeed: 292,
+    range: 108,
+    arcRad: Math.PI * 1.05,
+    lightDamage: 30,
+    heavyDamage: 58,
+    specialDamage: 74,
+    lightStartup: 135,
+    lightActive: 90,
+    lightRecovery: 150,
+    heavyStartup: 255,
+    heavyActive: 110,
+    heavyRecovery: 210,
+    specialStartup: 180,
+    specialActive: 120,
+    specialRecovery: 190,
+    specialCooldown: 5800,
+    hyperArmorOnHeavy: true,
+    stealthInBush: false,
+    armorPierce: 0.3,
+    skills: [
+      { key: 'LMB', name: 'Phục Ma Côn Pháp', desc: 'Quét thiết trượng rộng hất lùi', cooldown: 0 },
+      { key: 'RMB', name: 'Lôi Minh Hàng Ma', desc: 'Đập trượng giáng cột sét vàng', cooldown: 0 },
+      { key: 'F', name: 'Kim Cang Chấn Địa', desc: 'Cột sét vàng + Bá Thể áp sát', cooldown: 5.8 },
+    ],
+  },
 };
 
 export const CLASS_LIST: FighterClassId[] = [
@@ -362,6 +398,7 @@ export const CLASS_LIST: FighterClassId[] = [
   'spear',
   'archer',
   'tangmen',
+  'monk',
 ];
 
 const REAL_GAMER_BASE_NAMES: string[] = [
