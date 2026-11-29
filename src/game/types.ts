@@ -14,7 +14,7 @@ export type AttackKind = 'light' | 'heavy' | 'special';
 
 export type AttackPhase = 'none' | 'startup' | 'active' | 'recovery';
 
-export type CameraMode = 'auto' | 'follow' | 'player';
+export type CameraMode = 'free' | 'auto' | 'follow' | 'player';
 
 export interface WeaponSlot {
   classId: FighterClassId;

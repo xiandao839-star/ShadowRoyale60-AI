@@ -216,30 +216,30 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const cx = texSize / 2;
   const cy = texSize / 2;
 
-  // 1. Vibrant Sunlit Stylized Meadow Grass Base
-  ctx.fillStyle = '#5e8c47';
+  // 1. Bright Sunlit Grass Base (#6ab04c)
+  ctx.fillStyle = '#6ab04c';
   ctx.fillRect(0, 0, texSize, texSize);
 
-  // Lush grass patches & sunlit meadow texture
+  // Lush sunlit grass patches
   for (let i = 0; i < 1200; i++) {
     const rx = (i * 419 + 37) % texSize;
     const ry = (i * 823 + 91) % texSize;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(116, 165, 82, 0.3)' : 'rgba(71, 114, 54, 0.25)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(134, 210, 94, 0.32)' : 'rgba(86, 152, 58, 0.22)';
     ctx.beginPath();
     ctx.arc(rx, ry, 14 + (i % 28), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // ZONE 1: Thôn Trấn Cổ Mái Ngói (NW Warm Cobblestone Village)
-  ctx.fillStyle = '#c5b89c';
+  // ZONE 1: Thôn Trấn Cổ Mái Ngói (NW Bright Sunlit Cobblestone #eae2d3)
+  ctx.fillStyle = '#eae2d3';
   ctx.beginPath();
   ctx.arc(3600 * scale, 3200 * scale, 2250 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#927e5e';
+  ctx.strokeStyle = '#c4b59b';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // ZONE 2: Đỉnh Kiếm Các (NE High Rocky Mountain Terrace)
+  // ZONE 2: Đỉnh Kiếm Các (NE Bright Rocky Mountain Terrace)
   const mtGrad = ctx.createRadialGradient(
     12400 * scale,
     3100 * scale,
@@ -248,15 +248,15 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     3100 * scale,
     2400 * scale
   );
-  mtGrad.addColorStop(0, '#d6cfc2');
-  mtGrad.addColorStop(0.55, '#92999e');
-  mtGrad.addColorStop(1, 'rgba(94, 140, 71, 0)');
+  mtGrad.addColorStop(0, '#eae2d3');
+  mtGrad.addColorStop(0.55, '#c2c8cc');
+  mtGrad.addColorStop(1, 'rgba(106, 176, 76, 0)');
   ctx.fillStyle = mtGrad;
   ctx.beginPath();
   ctx.arc(12400 * scale, 3100 * scale, 2400 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // ZONE 3: Rừng Trúc Sương Mù (SE Lush Emerald Bamboo Forest)
+  // ZONE 3: Rừng Trúc Sương Mù (SE Vibrant Emerald Bamboo Forest)
   const bamGrad = ctx.createRadialGradient(
     12400 * scale,
     12200 * scale,
@@ -265,26 +265,26 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     12200 * scale,
     2600 * scale
   );
-  bamGrad.addColorStop(0, '#2a6b40');
-  bamGrad.addColorStop(0.7, '#3c8550');
-  bamGrad.addColorStop(1, 'rgba(94, 140, 71, 0)');
+  bamGrad.addColorStop(0, '#3b8c52');
+  bamGrad.addColorStop(0.7, '#4fa362');
+  bamGrad.addColorStop(1, 'rgba(106, 176, 76, 0)');
   ctx.fillStyle = bamGrad;
   ctx.beginPath();
   ctx.arc(12400 * scale, 12200 * scale, 2600 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // ZONE 4: Doanh Trại Quân Nhu (SW Terracotta Military Grounds)
-  ctx.fillStyle = '#b37a4e';
+  // ZONE 4: Doanh Trại Quân Nhu (SW Warm Sunlit Terracotta Earth)
+  ctx.fillStyle = '#d6a472';
   ctx.beginPath();
   ctx.arc(3800 * scale, 12200 * scale, 2000 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#d97706';
+  ctx.strokeStyle = '#f59e0b';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // Sunlit Dirt & Flagstone Roads connecting all 6 zones
-  ctx.strokeStyle = 'rgba(208, 189, 152, 0.78)';
-  ctx.lineWidth = 22;
+  // Bright Stone Roads connecting all 6 zones (#eae2d3)
+  ctx.strokeStyle = 'rgba(234, 226, 211, 0.88)';
+  ctx.lineWidth = 24;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(3600 * scale, 3200 * scale);
@@ -298,8 +298,8 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   // ZONE 5: Winding Crystal Turquoise River (Sông Lớn & Hồ Sen)
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // Golden sandy riverbanks
-  ctx.strokeStyle = '#d8c290';
+  // Warm sandy riverbanks
+  ctx.strokeStyle = '#efe2be';
   ctx.lineWidth = 540 * scale;
   ctx.beginPath();
   RIVER_WAYPOINTS.forEach(([wx, wy], i) => {
@@ -308,27 +308,26 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   });
   ctx.stroke();
 
-  // Deep turquoise water
-  ctx.strokeStyle = '#0ea5c6';
+  // Bright turquoise water
+  ctx.strokeStyle = '#14b8d4';
   ctx.lineWidth = 420 * scale;
   ctx.stroke();
 
-  // Bright sunlit water sparkle center
-  ctx.strokeStyle = '#67e8f9';
+  // Sunlit water sparkle center
+  ctx.strokeStyle = '#7dd3fc';
   ctx.lineWidth = 210 * scale;
   ctx.stroke();
 
   // Lotus Pond widening at Hồ Sen (8000, 5150)
-  ctx.fillStyle = '#0ea5c6';
+  ctx.fillStyle = '#14b8d4';
   ctx.beginPath();
   ctx.ellipse(8000 * scale, 5150 * scale, 620 * scale, 360 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Floating green lotus pads & pink lotus flowers
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
     const lx = (8000 + Math.cos(a) * (240 + (i % 3) * 95)) * scale;
     const ly = (5150 + Math.sin(a) * (130 + (i % 3) * 55)) * scale;
-    ctx.fillStyle = '#22c55e';
+    ctx.fillStyle = '#4ade80';
     ctx.beginPath();
     ctx.arc(lx, ly, 6, 0, Math.PI * 2);
     ctx.fill();
@@ -340,8 +339,8 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     }
   }
 
-  // ZONE 6: Quảng Trường Thiên Đàn (Center Sunlit Carved Sandstone Plaza)
-  ctx.fillStyle = '#cfc7b4';
+  // ZONE 6: Quảng Trường Thiên Đàn (Bright Sunlit Stone Paving #eae2d3)
+  ctx.fillStyle = '#eae2d3';
   ctx.beginPath();
   ctx.arc(cx, cy, 1850 * scale, 0, Math.PI * 2);
   ctx.fill();
@@ -352,13 +351,13 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   ctx.arc(cx, cy, 1180 * scale, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Golden Yin-Yang emblem in center
+  // Bright Yin-Yang emblem in center
   const yyR = 320 * scale;
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(cx, cy, yyR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = '#475569';
   ctx.beginPath();
   ctx.arc(cx, cy, yyR, -Math.PI / 2, Math.PI / 2);
   ctx.fill();

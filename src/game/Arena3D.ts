@@ -175,8 +175,8 @@ export class Arena3DEngine {
   private matchTimeSec = 0;
   private ambientCasterTimer = 0;
 
-  // Camera & Wide MOBA Zoom + Look-Ahead (ZERO Camera Shake!)
-  public cameraMode: CameraMode = 'auto';
+  // Camera & Wide MOBA Zoom + Free Pan (ZERO Camera Shake!)
+  public cameraMode: CameraMode = 'free';
   public speedMultiplier: 1 | 2 | 4 = 1;
   private focusedBotId: number | null = null;
   private autoCamSwitchTimer = 0;
@@ -187,6 +187,13 @@ export class Arena3DEngine {
   private currentZoom: number;
   private targetZoom: number;
   private playerBotId: number | null = null;
+
+  // Free Drag / Touch Pan state
+  private isDraggingCam = false;
+  private dragPointerId: number | null = null;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private dragMoved = 0;
 
   // Input state
   private keysDown: Set<string> = new Set();
@@ -223,7 +230,7 @@ export class Arena3DEngine {
     this.currentZoom = isMobile ? 0.55 : 0.7;
     this.targetZoom = this.currentZoom;
 
-    // 1. HiDPI Retina Three.js WebGLRenderer
+    // 1. HiDPI Retina Three.js WebGLRenderer (Vibrant Daylight Exposure 1.4!)
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -234,11 +241,12 @@ export class Arena3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.4;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
     this.renderer.domElement.style.height = '100vh';
+    this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
 
     // 2. HiDPI 2D Overlay Canvas
@@ -253,24 +261,27 @@ export class Arena3DEngine {
     this.overlayCtx = this.overlayCanvas.getContext('2d')!;
     this.resizeOverlay();
 
-    // 3. Bright Daylight Stylized MOBA Atmosphere (Blue Sky + Warm Sunlight!)
+    // 3. Bright Daylight Sky & Ultra-Light Clear Mist (NO dark background!)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
-    this.scene.fog = new THREE.FogExp2(0xbbe1fa, 0.000085);
+    this.scene.fog = new THREE.FogExp2(0xdff2ff, 0.00004);
 
     // 4. Perspective Camera (55-degree MOBA Top-Down)
     this.camera = new THREE.PerspectiveCamera(
       44,
       window.innerWidth / window.innerHeight,
       20,
-      6200
+      7200
     );
 
-    // 5. Vibrant Daylight Lighting: Sky Blue Hemisphere + Warm Golden Sun (2.3 intensity)
-    const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0xd4c4a8, 1.35);
+    // 5. High-Brightness Daylight Lighting: Ambient(1.2) + Hemisphere(0xdff4ff, 0x7cb342, 1.3) + Directional(0xfff5e0, 2.0)
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
+    this.scene.add(ambientLight);
+
+    const hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x7cb342, 1.3);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.3);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.0);
     this.sunLight.position.set(MAP_SIZE / 2 + 520, 880, MAP_SIZE / 2 + 380);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
@@ -287,20 +298,20 @@ export class Arena3DEngine {
     this.scene.add(this.sunLight.target);
 
     // Subtle warm accent rim light following camera focus
-    this.heroFillLight = new THREE.PointLight(0xffe0a3, 240, 680, 1.5);
+    this.heroFillLight = new THREE.PointLight(0xffe0a3, 200, 680, 1.5);
     this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Crisp Daylight Selective Bloom (glows Anime/Tiên Hiệp skills & chest pillars!)
+    // 5B. Crisp Daylight Selective Bloom (high threshold 0.90 so ground stays crisp & vibrant!)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.42,
-      0.35,
-      0.84
+      0.34,
+      0.32,
+      0.9
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -386,6 +397,8 @@ export class Arena3DEngine {
     window.addEventListener('keyup', this.onKeyUp);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.onPointerUp);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
   }
@@ -432,21 +445,10 @@ export class Arena3DEngine {
     return this.raycaster.ray.intersectPlane(this.groundPlane, hit);
   }
 
-  private onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch') return;
-    const pt = this.raycastGround(e.clientX, e.clientY);
-    if (pt) {
-      this.mouseWorldX = pt.x;
-      this.mouseWorldZ = pt.z;
-    }
-  };
-
   private onPointerDown = (e: PointerEvent): void => {
-    const pt = this.raycastGround(e.clientX, e.clientY);
-    if (!pt) return;
-
     if (this.cameraMode === 'player' && this.playerBotId !== null) {
-      if (e.pointerType !== 'touch') {
+      const pt = this.raycastGround(e.clientX, e.clientY);
+      if (pt && e.pointerType !== 'touch') {
         const player = this.fighters.find((f) => f.id === this.playerBotId && f.alive);
         if (player) {
           const angle = Math.atan2(pt.z - player.y, pt.x - player.x);
@@ -457,23 +459,70 @@ export class Arena3DEngine {
       return;
     }
 
-    // Spectator click: select nearest 3D warrior within 75px
-    let closest: Fighter | null = null;
-    let bestD2 = 75 * 75;
-    for (const f of this.fighters) {
-      if (!f.alive) continue;
-      const d2 = (f.x - pt.x) ** 2 + (f.y - pt.z) ** 2;
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        closest = f;
+    this.isDraggingCam = true;
+    this.dragPointerId = e.pointerId;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.dragMoved = 0;
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (this.cameraMode === 'player' && e.pointerType !== 'touch') {
+      const pt = this.raycastGround(e.clientX, e.clientY);
+      if (pt) {
+        this.mouseWorldX = pt.x;
+        this.mouseWorldZ = pt.z;
       }
+      return;
     }
-    if (closest) {
-      const changed = this.focusedBotId !== closest.id;
-      this.focusedBotId = closest.id;
-      this.cameraMode = 'follow';
-      if (changed) this.announceCameraFocus(closest);
-      this.emitHud();
+
+    if (!this.isDraggingCam || e.pointerId !== this.dragPointerId) return;
+
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.dragMoved += Math.hypot(dx, dy);
+
+    // Any drag immediately unlocks Auto Cam / Follow and returns 100% Free Pan!
+    if (this.dragMoved > 6) {
+      if (this.cameraMode !== 'free' || this.focusedBotId !== null) {
+        this.cameraMode = 'free';
+        this.focusedBotId = null;
+        this.emitHud();
+      }
+      const panScale = 1.35 / Math.max(0.28, this.currentZoom);
+      this.camX = clamp(this.camX - dx * panScale, 0, MAP_SIZE);
+      this.camZ = clamp(this.camZ - dy * panScale, 0, MAP_SIZE);
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (!this.isDraggingCam || e.pointerId !== this.dragPointerId) return;
+    this.isDraggingCam = false;
+    this.dragPointerId = null;
+
+    // Short tap without drag -> click-to-follow nearest warrior
+    if (this.dragMoved <= 10 && this.cameraMode !== 'player') {
+      const pt = this.raycastGround(e.clientX, e.clientY);
+      if (!pt) return;
+      let closest: Fighter | null = null;
+      let bestD2 = 90 * 90;
+      for (const f of this.fighters) {
+        if (!f.alive) continue;
+        const d2 = (f.x - pt.x) ** 2 + (f.y - pt.z) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          closest = f;
+        }
+      }
+      if (closest) {
+        const changed = this.focusedBotId !== closest.id;
+        this.focusedBotId = closest.id;
+        this.cameraMode = 'follow';
+        if (changed) this.announceCameraFocus(closest);
+        this.emitHud();
+      }
     }
   };
 
@@ -522,35 +571,42 @@ export class Arena3DEngine {
     this.bannerMeshes = built.bannerMeshes;
     this.fireflyMeshes = built.fireflyMeshes;
 
-    // 2. ECCENTRIC RANDOM MULTI-ZONE STORM (NEVER fixed at map center!)
+    // 2. ECCENTRIC RANDOM MULTI-ZONE STORM (Bo #1 = 8000px covering whole map, Final >= 3500px off-center!)
     const finalCandidates = [
       ...this.bridges.map((b) => ({ x: b.x, y: b.y })),
-      ...LANDMARK_ZONES.filter((z) => z.name !== 'Quảng Trường Thiên Đàn').map((z) => ({
-        x: z.x + (Math.random() - 0.5) * 900,
-        y: z.y + (Math.random() - 0.5) * 900,
-      })),
-    ];
-    const pickedFinal = finalCandidates[Math.floor(Math.random() * finalCandidates.length)];
-    this.finalStormX = clamp(pickedFinal.x, 2200, MAP_SIZE - 2200);
-    this.finalStormY = clamp(pickedFinal.y, 2200, MAP_SIZE - 2200);
+      ...LANDMARK_ZONES.filter((z) => Math.hypot(z.x - MAP_SIZE / 2, z.y - MAP_SIZE / 2) >= 3500).map(
+        (z) => ({
+          x: z.x + (Math.random() - 0.5) * 700,
+          y: z.y + (Math.random() - 0.5) * 700,
+        })
+      ),
+    ].filter((c) => Math.hypot(c.x - MAP_SIZE / 2, c.y - MAP_SIZE / 2) >= 3500);
+    const pickedFinal =
+      finalCandidates[Math.floor(Math.random() * finalCandidates.length)] ?? {
+        x: 3600,
+        y: 3200,
+      };
+    this.finalStormX = clamp(pickedFinal.x, 1800, MAP_SIZE - 1800);
+    this.finalStormY = clamp(pickedFinal.y, 1800, MAP_SIZE - 1800);
 
-    // Phase 1-2: 3 SEPARATE RANDOM SAFE ZONES across different corners of the 16k map!
-    const z1x = 3400 + Math.random() * 2400;
-    const z1y = 3000 + Math.random() * 2200;
-    const z2x = 10400 + Math.random() * 2800;
-    const z2y = 3000 + Math.random() * 2400;
-    const z3x = 5800 + Math.random() * 4400;
-    const z3y = 10200 + Math.random() * 2600;
+    // Bo #1 starts with 8000px radius covering the ENTIRE 16,000x16,000 map!
     this.stormZones = [
-      { id: 1, x: z1x, y: z1y, radius: 4800, targetX: z1x, targetY: z1y, targetRadius: 3400 },
-      { id: 2, x: z2x, y: z2y, radius: 4800, targetX: z2x, targetY: z2y, targetRadius: 3400 },
-      { id: 3, x: z3x, y: z3y, radius: 5000, targetX: z3x, targetY: z3y, targetRadius: 3600 },
+      {
+        id: 1,
+        x: MAP_SIZE / 2,
+        y: MAP_SIZE / 2,
+        radius: 8000,
+        targetX: this.finalStormX,
+        targetY: this.finalStormY,
+        targetRadius: 5600,
+      },
     ];
     this.stormPhase = 1;
     this.stormTimer = 0;
 
     this.playerBotId = null;
-    this.cameraMode = 'auto';
+    this.cameraMode = 'free'; // Default: 100% Free Pan & Zoom!
+    this.focusedBotId = null;
     this.autoCamSwitchTimer = 0;
     this.joyX = 0;
     this.joyY = 0;
@@ -620,16 +676,26 @@ export class Arena3DEngine {
       this.spawnScroll(x, y, ULTIMATE_LIST[i % ULTIMATE_LIST.length]);
     }
 
-    // 4. Spawn 60 Warriors FAR APART across 16,000x16,000px — ALL STARTING UNARMED (TAY TRẮNG)!
+    // 4. Spawn 60 Warriors in 64 Shuffled 2000x2000px Grid Cells (>= 1500px apart!) — ALL UNARMED!
+    const gridCells: Array<[number, number]> = [];
+    for (let gy = 0; gy < 8; gy++) {
+      for (let gx = 0; gx < 8; gx++) {
+        gridCells.push([gx, gy]);
+      }
+    }
+    for (let i = gridCells.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [gridCells[i], gridCells[j]] = [gridCells[j], gridCells[i]];
+    }
+
     const gamerNames = generateRealGamerNames(BOT_COUNT);
     for (let i = 0; i < BOT_COUNT; i++) {
       const classId = CLASS_LIST[i % CLASS_LIST.length];
       const cfg = CLASS_CONFIGS[classId];
-      // Even 8x8 grid jittered across 16,000px so everyone drops far apart and rushes to loot!
-      const gx = i % 8;
-      const gy = Math.floor(i / 8);
-      let sx = clamp(1200 + gx * 1950 + (Math.random() - 0.5) * 900, 480, MAP_SIZE - 480);
-      let sy = clamp(1200 + gy * 1950 + (Math.random() - 0.5) * 900, 480, MAP_SIZE - 480);
+      const [gx, gy] = gridCells[i];
+      // Center of each 2000x2000px cell with +/- 240px jitter -> guaranteed >= 1520px separation!
+      let sx = clamp(gx * 2000 + 1000 + (Math.random() - 0.5) * 480, 420, MAP_SIZE - 420);
+      let sy = clamp(gy * 2000 + 1000 + (Math.random() - 0.5) * 480, 420, MAP_SIZE - 420);
 
       if (resolveRiverCollision(sx, sy, 80, this.riverSegments, this.bridges).blocked) {
         sy = sy < 6000 ? 4500 : 7500;
@@ -655,11 +721,11 @@ export class Arena3DEngine {
         radius: FIGHTER_RADIUS,
         hp: cfg.maxHp,
         maxHp: cfg.maxHp,
-        armor: 0, // Starts with 0 armor until looted!
+        armor: 0,
         maxArmor: RARITY_CONFIGS.common.armorBonus,
         stamina: cfg.maxStamina,
         maxStamina: cfg.maxStamina,
-        weapons: [null, null], // TAY TRẮNG (Unarmed)!
+        weapons: [null, null],
         activeWeaponIdx: 0,
         weaponSwapCooldown: 0,
         weaponRarity: 'common',
@@ -725,7 +791,8 @@ export class Arena3DEngine {
       this.fighterRigs.set(fighter.id, rig);
     }
 
-    this.focusedBotId = this.fighters[0]?.id ?? null;
+    // Start Free Camera overlooking a populated village/arena region
+    this.focusedBotId = null;
     this.camX = this.fighters[0]?.x ?? MAP_SIZE / 2;
     this.camZ = this.fighters[0]?.y ?? MAP_SIZE / 2;
 
@@ -844,12 +911,12 @@ export class Arena3DEngine {
 
   // === PUBLIC UI CONTROLS ===
   public adjustZoom(delta: number): void {
-    this.targetZoom = clamp(this.targetZoom + delta, 0.38, 1.45);
+    this.targetZoom = clamp(this.targetZoom + delta, 0.28, 1.55);
     this.emitHud();
   }
 
   public setZoomAbsolute(z: number): void {
-    this.targetZoom = clamp(z, 0.38, 1.45);
+    this.targetZoom = clamp(z, 0.28, 1.55);
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -858,8 +925,10 @@ export class Arena3DEngine {
         const oldP = this.fighters.find((f) => f.id === this.playerBotId);
         if (oldP) oldP.isPlayer = false;
       }
-      let target = this.fighters.find((f) => f.id === this.focusedBotId && f.alive);
-      if (!target) target = this.fighters.find((f) => f.alive);
+      let target =
+        this.fighters.find((f) => f.id === this.focusedBotId && f.alive) ??
+        this.getViewportCenterFighter() ??
+        this.fighters.find((f) => f.alive);
       if (target) {
         target.isPlayer = true;
         target.aiIntention = 'Người chơi điều khiển';
@@ -875,6 +944,9 @@ export class Arena3DEngine {
         this.playerBotId = null;
       }
       this.cameraMode = mode;
+      if (mode === 'free') {
+        this.focusedBotId = null;
+      }
     }
     this.emitHud();
   }
@@ -921,9 +993,32 @@ export class Arena3DEngine {
     this.emitHud();
   }
 
+  /**
+   * Returns the alive fighter closest to the center of the current camera viewport (for Free Camera commentary!)
+   */
+  private getViewportCenterFighter(): Fighter | null {
+    let best: Fighter | null = null;
+    let bestD2 = Infinity;
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f.alive) continue;
+      const d2 = (f.x - this.camX) ** 2 + (f.y - this.camZ) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = f;
+      }
+    }
+    return best;
+  }
+
   private isFocusedCombat(aId: number | null, bId: number | null = null): boolean {
-    if (this.focusedBotId === null) return false;
-    return aId === this.focusedBotId || (bId !== null && bId === this.focusedBotId);
+    if (this.focusedBotId !== null) {
+      return aId === this.focusedBotId || (bId !== null && bId === this.focusedBotId);
+    }
+    // In Free Camera mode: lock commentary to whoever is closest to the viewport center!
+    const centerBot = this.getViewportCenterFighter();
+    if (!centerBot) return false;
+    return aId === centerBot.id || (bId !== null && bId === centerBot.id);
   }
 
   private announceCameraFocus(target: Fighter): void {
@@ -958,6 +1053,21 @@ export class Arena3DEngine {
   }
 
   public jumpCameraToWorld(wx: number, wy: number): void {
+    if (this.cameraMode === 'free') {
+      this.camX = clamp(wx, 0, MAP_SIZE);
+      this.camZ = clamp(wy, 0, MAP_SIZE);
+      const near = this.getViewportCenterFighter();
+      if (near) {
+        tiktokCaster.interruptAndTrigger('ambient_action', {
+          name: near.name,
+          location: near.locationName,
+          intention: near.aiIntention,
+        });
+      }
+      this.emitHud();
+      return;
+    }
+
     let closest: Fighter | null = null;
     let bestD2 = Infinity;
     for (const f of this.fighters) {
@@ -1211,6 +1321,7 @@ export class Arena3DEngine {
 
   private startAttack = (f: Fighter, kind: AttackKind, angle: number): void => {
     if (!f.alive || f.staggerTimer > 0 || f.dashTimer > 0 || f.attack !== null) return;
+    if (!f.isPlayer && this.matchTimeSec < 45) return; // Strict 45s PEACE_LOOT_PHASE!
     const activeSlot = f.weapons[f.activeWeaponIdx];
     const weaponClassId: FighterClassId | 'unarmed' = activeSlot ? activeSlot.classId : 'unarmed';
     const cfg = activeSlot ? CLASS_CONFIGS[activeSlot.classId] : CLASS_CONFIGS[f.classId];
@@ -1621,11 +1732,15 @@ export class Arena3DEngine {
       z.y += (z.targetY - z.y) * 0.24 * dtSec;
     }
 
-    // 1B. Continuous Context-Aware Narration every ~4.8s for focused character!
+    // 1B. Continuous Context-Aware Narration every ~4.5s (tracks focusedBot OR Free Camera viewport center!)
     this.ambientCasterTimer += dtMs;
-    if (this.ambientCasterTimer >= 4800) {
+    if (this.ambientCasterTimer >= 4500) {
       this.ambientCasterTimer = 0;
-      const foc = this.fighters.find((f) => f.id === this.focusedBotId && f.alive);
+      const foc =
+        this.cameraMode === 'free'
+          ? this.getViewportCenterFighter()
+          : this.fighters.find((f) => f.id === this.focusedBotId && f.alive) ??
+            this.getViewportCenterFighter();
       if (foc) {
         const opp = foc.aiTargetId
           ? this.fighters.find((o) => o.id === foc.aiTargetId && o.alive)
@@ -2572,7 +2687,9 @@ export class Arena3DEngine {
     this.currentZoom += (this.targetZoom - this.currentZoom) * 0.12;
 
     let targetFighter: Fighter | undefined;
-    if (this.cameraMode === 'player' && this.playerBotId !== null) {
+    if (this.cameraMode === 'free') {
+      targetFighter = undefined;
+    } else if (this.cameraMode === 'player' && this.playerBotId !== null) {
       targetFighter = this.fighters.find((f) => f.id === this.playerBotId && f.alive);
     } else if (this.cameraMode === 'follow' && this.focusedBotId !== null) {
       targetFighter = this.fighters.find((f) => f.id === this.focusedBotId && f.alive);
@@ -2859,7 +2976,10 @@ export class Arena3DEngine {
         alive: f.alive,
       }));
 
-    const foc = this.fighters.find((f) => f.id === this.focusedBotId) ?? null;
+    const foc =
+      (this.focusedBotId !== null
+        ? this.fighters.find((f) => f.id === this.focusedBotId)
+        : this.getViewportCenterFighter()) ?? null;
     const focused = foc
       ? {
           id: foc.id,
@@ -2949,6 +3069,8 @@ export class Arena3DEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
+    this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.onPointerUp);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
     this.renderer.dispose();

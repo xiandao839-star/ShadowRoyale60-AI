@@ -149,8 +149,10 @@ export function updateBotAI(
     bot.aiWanderAngle += (Math.random() - 0.5) * 1.1;
   }
 
+  const PEACE_LOOT_PHASE = world.matchTimeSec < 45;
+
   // === PRIORITY 0: REACTIVE PROJECTILE PARRY ===
-  if (bot.parryCooldown <= 0 && !isUnarmed) {
+  if (!PEACE_LOOT_PHASE && bot.parryCooldown <= 0 && !isUnarmed) {
     for (let i = 0; i < world.projectiles.length; i++) {
       const p = world.projectiles[i];
       if (p.ownerId === bot.id) continue;
@@ -190,7 +192,7 @@ export function updateBotAI(
   const enemyDist = nearestEnemy ? Math.sqrt(nearestEnemyDistSq) : Infinity;
 
   // Refresh 4-second Combat Aggro Memory whenever a visible enemy is locked on
-  if (nearestEnemy) {
+  if (nearestEnemy && !PEACE_LOOT_PHASE) {
     bot.lastEnemyId = nearestEnemy.id;
     bot.lastEnemyX = nearestEnemy.x;
     bot.lastEnemyY = nearestEnemy.y;
@@ -199,6 +201,7 @@ export function updateBotAI(
 
   // === PRIORITY 1: REACTIVE MELEE DEFENSE (PARRY / DASH) ===
   if (
+    !PEACE_LOOT_PHASE &&
     nearestEnemy &&
     nearestEnemy.attack &&
     nearestEnemy.attack.phase === 'startup' &&
@@ -253,26 +256,45 @@ export function updateBotAI(
     }
   }
 
-  // === PRIORITY 3: UNARMED EVASION & 50-SECOND LOOT RUSH (95% PRIORITY!) ===
-  const isEarlyLootPhase = world.matchTimeSec < 50;
-  if (isUnarmed && nearestEnemy && enemyDist < 260) {
-    // Unarmed! Dash away and sprint toward nearest chest instead of fist-fighting armed foes
-    const awayAngle = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
-    bot.facing = awayAngle;
-    bot.vx = Math.cos(awayAngle) * moveSpd;
-    bot.vy = Math.sin(awayAngle) * moveSpd;
-    bot.aiIntention = 'Tay trắng chạy tìm rương!';
-    if (bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
-      actions.triggerDash(bot, awayAngle);
+  // === PRIORITY 3: 45-SECOND PEACE LOOT PHASE (NO FIGHTING, PURE LOOTING!) ===
+  if (PEACE_LOOT_PHASE || isUnarmed) {
+    if (isUnarmed && nearestEnemy && enemyDist < 240) {
+      const awayAngle = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
+      bot.facing = awayAngle;
+      bot.vx = Math.cos(awayAngle) * moveSpd;
+      bot.vy = Math.sin(awayAngle) * moveSpd;
+      bot.aiIntention = 'Tay trắng chạy tìm rương!';
+      if (bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+        actions.triggerDash(bot, awayAngle);
+      }
+      return;
     }
-    return;
-  }
 
-  const wantsEarlyLoot = isEarlyLootPhase && (weaponCount < 2 || !bot.ultimateId || !bot.speedBoots);
-  if (wantsEarlyLoot || isUnarmed) {
-    // Search wide (2400px) for nearest unopened chest or scroll!
+    // Prioritize Skill Scrolls if none yet, or unopened chests
+    if (!bot.ultimateId && weaponCount >= 1) {
+      let bestScroll: SkillScrollDrop | null = null;
+      let bestScrollD2 = 1600 * 1600;
+      for (let i = 0; i < world.scrolls.length; i++) {
+        const sc = world.scrolls[i];
+        if (sc.picked) continue;
+        const sd2 = distSq(bot.x, bot.y, sc.x, sc.y);
+        if (sd2 < bestScrollD2) {
+          bestScrollD2 = sd2;
+          bestScroll = sc;
+        }
+      }
+      if (bestScroll) {
+        const angle = steerWithBridges(bot.x, bot.y, bestScroll.x, bestScroll.y, world.bridges);
+        bot.facing = angle;
+        bot.vx = Math.cos(angle) * moveSpd;
+        bot.vy = Math.sin(angle) * moveSpd;
+        bot.aiIntention = 'Chạy đi nhặt Bí Kíp';
+        return;
+      }
+    }
+
     let bestChest: LootChest | null = null;
-    let bestChestD2 = 2400 * 2400;
+    let bestChestD2 = 3200 * 3200;
     for (let i = 0; i < world.chests.length; i++) {
       const c = world.chests[i];
       if (c.opened) continue;
@@ -283,12 +305,20 @@ export function updateBotAI(
         bestChest = c;
       }
     }
-    if (bestChest && (isUnarmed || enemyDist > 160)) {
+    if (bestChest) {
       const angle = steerWithBridges(bot.x, bot.y, bestChest.x, bestChest.y, world.bridges);
       bot.facing = angle;
       bot.vx = Math.cos(angle) * moveSpd;
       bot.vy = Math.sin(angle) * moveSpd;
-      bot.aiIntention = isUnarmed ? 'Đang lục rương tìm vũ khí' : 'Loot đủ 2 vũ khí & giáp';
+      bot.aiIntention = isUnarmed ? 'Tay trắng tìm rương' : 'Đang lục rương & Giáp';
+      return;
+    }
+
+    if (PEACE_LOOT_PHASE) {
+      bot.facing = bot.aiWanderAngle;
+      bot.vx = Math.cos(bot.aiWanderAngle) * moveSpd * 0.85;
+      bot.vy = Math.sin(bot.aiWanderAngle) * moveSpd * 0.85;
+      bot.aiIntention = 'Đi loot đồ đầu trận';
       return;
     }
   }

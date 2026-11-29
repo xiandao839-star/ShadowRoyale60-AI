@@ -338,7 +338,13 @@ export function App() {
             <div className="h-5 w-px bg-slate-800" />
             <div className="text-[10px] leading-tight">
               <div className="font-bold text-rose-400">Bo #{hud.stormPhase}</div>
-              <div className="text-slate-400 font-mono">{formatTime(hud.matchTimeSec)}</div>
+              <div className="text-slate-400 font-mono">
+                {hud.matchTimeSec < 45 ? (
+                  <span className="text-emerald-300 font-bold">Loot {45 - hud.matchTimeSec}s</span>
+                ) : (
+                  formatTime(hud.matchTimeSec)
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -348,19 +354,29 @@ export function App() {
       {hud && (
         <div className="pointer-events-none fixed top-2 right-2 z-20 flex flex-col items-end gap-1.5">
           <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-800/80 bg-slate-950/75 p-1 backdrop-blur-md shadow-lg">
-            {/* Auto Action Cam */}
+            {/* Free Pan vs Auto Action Cam */}
             <button
               type="button"
-              onClick={() => sceneRef.current?.setCameraMode('auto')}
+              onClick={() =>
+                sceneRef.current?.setCameraMode(hud.cameraMode === 'auto' ? 'free' : 'auto')
+              }
               className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-all active:scale-95 ${
                 hud.cameraMode === 'auto'
                   ? 'bg-amber-400 text-slate-950'
+                  : hud.cameraMode === 'free'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   : 'text-slate-300 hover:bg-slate-800'
               }`}
-              title="Auto Action Cam"
+              title={
+                hud.cameraMode === 'free'
+                  ? 'Đang vuốt tự do — Bấm để bật Auto Cam'
+                  : 'Auto Action Cam (Vuốt màn hình để mở tự do)'
+              }
             >
               <Flame className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Auto Cam</span>
+              <span className="hidden md:inline">
+                {hud.cameraMode === 'free' ? 'Tự Do' : 'Auto Cam'}
+              </span>
             </button>
 
             {/* Next Bot */}
