@@ -11,26 +11,26 @@ export interface LoadedGLBAsset {
   size: THREE.Vector3;
 }
 
-export type CharAssetKey = 'char_1' | 'char_2' | 'char_3' | 'char_4';
+export type CharAssetKey = 'knight' | 'barbarian' | 'rogue' | 'ranger' | 'mage';
 
 export const CHAR_MODEL_PATHS: Record<FighterClassId, string> = {
-  sword: '/models/chars/char_1.glb',      // Sketchfab 3DRT Fantasy Warrior
-  greatsword: '/models/chars/char_1.glb', // Sketchfab 3DRT Fantasy Warrior
-  archer: '/models/chars/char_2.glb',     // Sketchfab Fire Emblem Takumi Archer
-  tangmen: '/models/chars/char_2.glb',    // Sketchfab Fire Emblem Takumi Archer
-  assassin: '/models/chars/char_3.glb',   // Three.js Soldier (full Mixamo Idle/Run/Walk)
-  spear: '/models/chars/char_3.glb',      // Three.js Soldier
-  monk: '/models/chars/char_4.glb',       // Khronos CesiumMan
+  sword: '/models/Knight.glb',
+  greatsword: '/models/Barbarian.glb',
+  assassin: '/models/Rogue.glb',
+  spear: '/models/Knight.glb',
+  archer: '/models/Ranger.glb',
+  tangmen: '/models/Rogue.glb',
+  monk: '/models/Mage.glb',
 };
 
 export const WEAPON_MODEL_PATHS: Record<FighterClassId, string> = {
-  sword: '/models/weapons/sword.glb',           // Sketchfab Katana
-  greatsword: '/models/weapons/greatsword.glb', // Sketchfab Great Sword of Frozen Night
-  spear: '/models/weapons/spear.glb',           // Sketchfab Glaive
-  archer: '/models/weapons/bow.glb',            // KayKit Crossbow/Bow
-  monk: '/models/weapons/staff.glb',            // Sketchfab Stylized Wood Staff
-  tangmen: '/models/weapons/staff.glb',         // Sketchfab Stylized Wood Staff
-  assassin: '/models/weapons/sword.glb',        // Sketchfab Katana (scaled sleek)
+  sword: '/models/weapons/Sword.glb',
+  greatsword: '/models/weapons/Greatsword.glb',
+  assassin: '/models/weapons/Dagger.glb',
+  spear: '/models/weapons/Spear.glb',
+  archer: '/models/weapons/Bow.glb',
+  tangmen: '/models/weapons/Dagger.glb',
+  monk: '/models/weapons/Staff.glb',
 };
 
 export const ENV_MODEL_PATHS = {
@@ -154,13 +154,15 @@ class AssetManagerImpl {
       }
     });
 
-    const charKey: CharAssetKey = path.includes('char_1')
-      ? 'char_1'
-      : path.includes('char_2')
-        ? 'char_2'
-        : path.includes('char_4')
-          ? 'char_4'
-          : 'char_3';
+    const charKey: CharAssetKey = path.includes('Barbarian')
+      ? 'barbarian'
+      : path.includes('Rogue')
+        ? 'rogue'
+        : path.includes('Ranger')
+          ? 'ranger'
+          : path.includes('Mage')
+            ? 'mage'
+            : 'knight';
 
     return { cloned, asset, charKey };
   }

@@ -10,7 +10,17 @@ export function resetFrameCloneBudget(): void {
   clonesThisFrame = 0;
 }
 
-type AnimKey = 'idle' | 'run' | 'walk';
+type AnimKey =
+  | 'idle'
+  | 'run'
+  | 'walk'
+  | 'attack1h'
+  | 'attack2h'
+  | 'shoot'
+  | 'dodge'
+  | 'block'
+  | 'hit'
+  | 'death';
 
 export interface FighterRig3D {
   root: THREE.Group;
@@ -123,38 +133,24 @@ function findClip(animations: THREE.AnimationClip[], names: string[]): THREE.Ani
 }
 
 /**
- * Mounts a Box3-calibrated real .glb weapon directly onto the character's RightHand bone
- * so the hilt sits cleanly in hand and never scales too big or pierces the torso!
+ * Mounts KayKit capitalized GLB weapon (/models/weapons/Sword.glb, Greatsword.glb, etc.)
+ * directly inside KayKit `handslot.r` in native 1:1 KayKit coordinate space!
  */
-function buildCalibratedHandWeapon(wClass: FighterClassId, handWorldScale: number): THREE.Group | null {
+function buildCalibratedHandWeapon(wClass: FighterClassId): THREE.Group | null {
   const res = assetManager.cloneWeapon(wClass);
   if (!res) return null;
 
-  const { cloned, asset } = res;
-  const maxDim = Math.max(asset.size.x, asset.size.y, asset.size.z, 0.01);
-  const desiredWorldLen =
-    wClass === 'spear' || wClass === 'monk'
-      ? 112
-      : wClass === 'greatsword'
-        ? 96
-        : wClass === 'archer'
-          ? 64
-          : wClass === 'assassin'
-            ? 58
-            : 78;
-
-  const safeHandScale = Math.max(0.005, handWorldScale);
-  const localScale = desiredWorldLen / (maxDim * safeHandScale);
-
-  // Center weapon slightly forward from grip
-  const center = new THREE.Vector3();
-  asset.bounds.getCenter(center);
-  cloned.position.set(-center.x * localScale, (-asset.bounds.min.y - asset.size.y * 0.15) * localScale, -center.z * localScale);
-  cloned.scale.setScalar(localScale);
+  const { cloned } = res;
+  const scale =
+    wClass === 'greatsword' || wClass === 'spear'
+      ? 1.15
+      : wClass === 'assassin' || wClass === 'tangmen'
+        ? 0.95
+        : 1.08;
+  cloned.scale.setScalar(scale);
 
   const grp = new THREE.Group();
   grp.add(cloned);
-  grp.rotation.set(Math.PI * 0.44, 0, 0);
   return grp;
 }
 
@@ -259,7 +255,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     currentAnim: null,
     rightArmBone: null,
     handSlotR: null,
-    charKey: 'char_3',
+    charKey: 'knight',
     handWorldScale: 1,
     weaponPivot,
     weaponMeshes: {},
@@ -284,68 +280,70 @@ function tryAttachGLB(rig: FighterRig3D): void {
   rig.charKey = res.charKey;
   clonesThisFrame++;
 
-  const { cloned, asset, charKey } = res;
+  const { cloned, asset } = res;
 
-  // Dynamic Box3 height normalization -> every character is exactly TARGET_CHAR_HEIGHT tall & grounded at y=0!
+  // Hide built-in default weapon/offhand props inside KayKit character GLBs so equipped weapons never double up!
+  cloned.traverse((obj) => {
+    if (
+      /^(1H_|2H_|Knife|Shield|Spellbook|Mug|Quiver|Crossbow|Staff|Wand)/i.test(obj.name)
+    ) {
+      obj.visible = false;
+    }
+  });
+
+  // Dynamic Box3 height normalization -> tall heroic stature grounded cleanly at y=0
   const rawHeight = Math.max(asset.size.y, 0.1);
   const normScale = TARGET_CHAR_HEIGHT / rawHeight;
   cloned.scale.setScalar(normScale);
   cloned.position.y = -asset.bounds.min.y * normScale;
-
-  // Orient forward cleanly (+Z)
-  if (charKey === 'char_3') {
-    cloned.rotation.y = Math.PI;
-  } else {
-    cloned.rotation.y = 0;
-  }
+  cloned.rotation.y = 0; // KayKit warriors face +Z natively
 
   rig.modelHolder.add(cloned);
   rig.modelHolder.updateMatrixWorld(true);
 
-  // Locate exact RightArm & RightHand bones verified in Stage 2 Checkpoint
+  // Locate exact KayKit `handslot.r` & `upperarm.r` verified in Audit
   rig.rightArmBone = findBoneByPatterns(cloned, [
-    /Bip01.*R.*UpperArm/i,
-    /mixamorig:?RightArm/i,
+    /^upperarm\.r$/i,
     /RightArm/i,
-    /Skeleton_arm_joint_R$/i,
   ]);
 
   const handR = findBoneByPatterns(cloned, [
-    /Bip01.*R.*Hand_022$/i,
-    /Bip01.*R.*Hand/i,
-    /mixamorig:?RightHand(_\d+)?$/i,
+    /^handslot\.r$/i,
+    /^hand\.r$/i,
     /RightHand/i,
-    /Skeleton_arm_joint_R__3_/i,
   ]);
 
   if (handR) {
     rig.handSlotR = handR;
-    const ws = new THREE.Vector3();
-    handR.getWorldScale(ws);
-    rig.handWorldScale = Math.max(0.01, (ws.x + ws.y + ws.z) / 3);
     handR.add(rig.weaponPivot);
   }
 
   const mixer = new THREE.AnimationMixer(cloned);
   rig.mixer = mixer;
 
-  const bind = (key: AnimKey, candidates: string[], speed = 1) => {
+  const bind = (key: AnimKey, candidates: string[], speed = 1, once = false) => {
     const clip = findClip(asset.animations, candidates);
     if (!clip) return;
     const action = mixer.clipAction(clip);
     action.timeScale = speed;
+    if (once) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
     rig.actions[key] = action;
   };
 
-  if (charKey === 'char_3') {
-    bind('idle', ['Idle', 'idle'], 1.0);
-    bind('run', ['Run', 'run'], 1.38);
-    bind('walk', ['Walk', 'walk'], 1.15);
-  } else {
-    bind('idle', ['Idle', 'Take 001', 'mixamo.com', 'unnamed'], 0.25);
-    bind('run', ['Run', 'Take 001', 'mixamo.com', 'unnamed'], 1.35);
-    bind('walk', ['Walk', 'Take 001', 'mixamo.com', 'unnamed'], 0.95);
-  }
+  // Bind full real combat animation set from the 76-clip KayKit animation library!
+  bind('idle', ['Idle', '2H_Melee_Idle', 'Unarmed_Idle'], 1.0);
+  bind('run', ['Running_A', 'Running_B'], 1.25);
+  bind('walk', ['Walking_A', 'Walking_B'], 1.1);
+  bind('attack1h', ['1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Chop'], 1.65);
+  bind('attack2h', ['2H_Melee_Attack_Slice', '2H_Melee_Attack_Chop', '2H_Melee_Attack_Spin'], 1.55);
+  bind('shoot', ['2H_Ranged_Shoot', '1H_Ranged_Shoot', 'Spellcast_Shoot'], 1.6);
+  bind('dodge', ['Dodge_Forward', 'Dodge_Right', 'Dodge_Left'], 1.5);
+  bind('block', ['Block', 'Blocking'], 1.2);
+  bind('hit', ['Hit_A', 'Hit_B'], 1.4);
+  bind('death', ['Death_A', 'Death_B'], 1.15, true);
 
   if (rig.actions.idle) {
     rig.actions.idle.play();
@@ -458,16 +456,9 @@ export function updateFighterRig3D(
 
   rig.root.visible = true;
   rig.root.position.set(f.x, 0, f.y);
+  rig.modelHolder.rotation.y = Math.PI / 2 - f.facing;
 
-  // Smooth upper-body slash spin on active melee attacks
-  let attackSpin = 0;
-  if (f.attack && f.attack.phase === 'active') {
-    const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs));
-    attackSpin = p * Math.PI * 2;
-  }
-  rig.modelHolder.rotation.y = Math.PI / 2 - f.facing + attackSpin;
-
-  // Mount calibrated real .glb weapon on RightHand bone
+  // Mount native KayKit .glb weapon directly inside handslot.r
   const activeSlot = f.weapons[f.activeWeaponIdx];
   const wantWeapon = activeSlot ? activeSlot.classId : null;
   if (rig.glbAttached && (rig.displayedWeaponClass !== wantWeapon || (wantWeapon && !rig.weaponMeshes[wantWeapon]))) {
@@ -477,7 +468,7 @@ export function updateFighterRig3D(
     if (wantWeapon) {
       let wm = rig.weaponMeshes[wantWeapon];
       if (!wm) {
-        const built = buildCalibratedHandWeapon(wantWeapon, rig.handWorldScale);
+        const built = buildCalibratedHandWeapon(wantWeapon);
         if (built) {
           wm = built;
           rig.weaponMeshes[wantWeapon] = wm;
@@ -495,36 +486,31 @@ export function updateFighterRig3D(
     }
   }
 
-  // Smooth AnimationMixer: 60Hz for 16 nearest fighters, 4-group staggered update for distant ones!
+  // Smooth AnimationMixer driven by real 76-clip combat states!
   const speed = Math.hypot(f.vx, f.vy);
   if (rig.mixer) {
-    const desired: AnimKey = speed > 12 || f.dashTimer > 0 ? 'run' : 'idle';
-    switchAnim(rig, desired, 0.15);
+    let desired: AnimKey = 'idle';
+    if (f.parryWindowTimer > 0) {
+      desired = 'block';
+    } else if (f.staggerTimer > 0) {
+      desired = 'hit';
+    } else if (f.dashTimer > 0) {
+      desired = 'dodge';
+    } else if (f.attack) {
+      const wc = f.attack.weaponClassId;
+      if (wc === 'archer' || wc === 'tangmen') desired = 'shoot';
+      else if (wc === 'greatsword' || wc === 'spear' || wc === 'monk') desired = 'attack2h';
+      else desired = 'attack1h';
+    } else if (speed > 12) {
+      desired = 'run';
+    }
+
+    switchAnim(rig, desired, 0.12);
     rig.mixerAccumDt += dtSec;
     const frameGroup = Math.floor(nowSec * 60) & 3;
     if (isHighPriority || distToCam <= 1150 || (f.id & 3) === frameGroup) {
       rig.mixer.update(rig.mixerAccumDt);
       rig.mixerAccumDt = 0;
-    }
-  }
-
-  // Shoulder/RightArm weapon swing & parry guard pose
-  if (rig.rightArmBone) {
-    if (f.parryWindowTimer > 0) {
-      rig.rightArmBone.rotation.x = -1.15;
-      rig.rightArmBone.rotation.z = 0.65;
-    } else if (f.attack) {
-      const p =
-        f.attack.phase === 'startup'
-          ? Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs))
-          : f.attack.phase === 'active'
-            ? Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs))
-            : 0;
-      if (f.attack.phase === 'startup') {
-        rig.rightArmBone.rotation.x = -1.45 * p;
-      } else if (f.attack.phase === 'active') {
-        rig.rightArmBone.rotation.x = -1.45 + p * 2.65;
-      }
     }
   }
 
