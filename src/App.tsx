@@ -242,7 +242,7 @@ export function App() {
             Xoay Ngang Điện Thoại (Landscape)
           </h2>
           <p className="mt-1.5 max-w-xs text-xs text-slate-400 leading-relaxed">
-            ShadowRoyale 60 AI v7.0 3D (Đêm Trăng Huyền Ảo & UnrealBloom) tối ưu màn hình ngang tràn viền 100%.
+            ShadowRoyale 60 AI v8.2 — Map 16.000px Cầu-Núi-Sông-Nhà, Đổi 2 Vũ Khí & Vòng Bo Ngẫu Nhiên.
           </p>
           <button
             type="button"
@@ -270,34 +270,37 @@ export function App() {
             title="Chạm vào điểm nóng giao tranh để lia camera tới xem ngay"
             className="pointer-events-auto relative h-22 w-22 sm:h-28 sm:w-28 cursor-crosshair overflow-hidden rounded-full border-2 border-slate-700/90 bg-slate-950/85 shadow-2xl backdrop-blur-sm"
           >
-            {/* 4-Biome Subtle Minimap Tints */}
-            <div className="pointer-events-none absolute -top-2 -left-2 h-1/2 w-1/2 rounded-full bg-emerald-900/35" />
-            <div className="pointer-events-none absolute -bottom-2 -right-2 h-1/2 w-1/2 rounded-full bg-emerald-900/35" />
-            <div className="pointer-events-none absolute top-1 right-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
-            <div className="pointer-events-none absolute bottom-1 left-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
-            <div className="pointer-events-none absolute left-1/2 top-1/2 h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-500/40 bg-slate-800/45" />
+            {/* River Strip & Biome Tints */}
+            <div className="pointer-events-none absolute top-[32%] left-0 w-full h-[8%] bg-cyan-400/35 -rotate-3" />
+            <div className="pointer-events-none absolute -top-2 -left-2 h-1/2 w-1/2 rounded-full bg-amber-900/25" />
+            <div className="pointer-events-none absolute -bottom-2 -right-2 h-1/2 w-1/2 rounded-full bg-emerald-800/35" />
+            <div className="pointer-events-none absolute left-1/2 top-1/2 h-[24%] w-[24%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-500/40 bg-slate-700/40" />
 
-            {/* Moving Storm Circle */}
-            <div
-              className="pointer-events-none absolute rounded-full border border-rose-500/90"
-              style={{
-                width: `${((hud.stormRadius * 2) / MAP_SIZE) * 100}%`,
-                height: `${((hud.stormRadius * 2) / MAP_SIZE) * 100}%`,
-                left: `${hud.stormCenterX * 100}%`,
-                top: `${hud.stormCenterY * 100}%`,
-                transform: 'translate(-50%, -50%)',
-              }}
-            />
-            <div
-              className="pointer-events-none absolute rounded-full border border-dashed border-amber-300/50"
-              style={{
-                width: `${((hud.stormTargetRadius * 2) / MAP_SIZE) * 100}%`,
-                height: `${((hud.stormTargetRadius * 2) / MAP_SIZE) * 100}%`,
-                left: `${hud.stormTargetCenterX * 100}%`,
-                top: `${hud.stormTargetCenterY * 100}%`,
-                transform: 'translate(-50%, -50%)',
-              }}
-            />
+            {/* Multi-Zone Eccentric Shifting Storm Circles (3 Split Zones in Phase 1-2!) */}
+            {hud.stormZones.map((z, idx) => (
+              <React.Fragment key={idx}>
+                <div
+                  className="pointer-events-none absolute rounded-full border border-rose-500/90"
+                  style={{
+                    width: `${((z.radius * 2) / MAP_SIZE) * 100}%`,
+                    height: `${((z.radius * 2) / MAP_SIZE) * 100}%`,
+                    left: `${z.x * 100}%`,
+                    top: `${z.y * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute rounded-full border border-dashed border-amber-300/60"
+                  style={{
+                    width: `${((z.targetRadius * 2) / MAP_SIZE) * 100}%`,
+                    height: `${((z.targetRadius * 2) / MAP_SIZE) * 100}%`,
+                    left: `${z.targetX * 100}%`,
+                    top: `${z.targetY * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                />
+              </React.Fragment>
+            ))}
 
             {hud.minimapDots.map((dot, idx) => (
               <div
@@ -591,8 +594,20 @@ export function App() {
           </div>
 
           <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2">
-            {/* Top row: Ultimate (if learned!), Escape Q, Heal R, Parry E */}
+            {/* Top row: Swap Weapon, Ultimate, Escape Q, Heal R, Parry E */}
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  sceneRef.current?.playerAction('swap');
+                }}
+                disabled={!focused.weapons[1]}
+                className="flex h-11 w-11 flex-col items-center justify-center rounded-full border-2 border-cyan-400/80 bg-cyan-950/75 text-[8px] font-black text-cyan-200 active:scale-90 disabled:opacity-35 backdrop-blur-sm"
+              >
+                <span>ĐỔI VK</span>
+                <span className="text-[7px] text-cyan-300">TAB</span>
+              </button>
               {focusedUlt && (
                 <button
                   type="button"
@@ -715,27 +730,21 @@ export function App() {
         </div>
       )}
 
-      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR (WITH ULTIMATE & LOOT BADGES) === */}
+      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR (WITH DUAL-WEAPON SLOTS & LOCATION) === */}
       {focused && focusedClass && focusedWeaponRarity && focusedArmorRarity && (
-        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-3xl">
-          <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md shadow-xl">
-            {/* Name + Class + Ultimate Scroll Badge */}
+        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-4xl">
+          <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/85 px-3 py-1.5 backdrop-blur-md shadow-xl">
+            {/* Name + Location + Ultimate Scroll Badge */}
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className="h-2.5 w-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: focusedClass.hex }}
               />
-              <span className="text-xs font-black text-white truncate max-w-[92px]">
+              <span className="text-xs font-black text-white truncate max-w-[90px]">
                 {focused.name}
               </span>
-              <span
-                className="rounded px-1.5 py-0.2 text-[9px] font-extrabold shrink-0"
-                style={{
-                  color: focusedClass.accentHex,
-                  backgroundColor: `${focusedClass.hex}22`,
-                }}
-              >
-                {focusedClass.name}
+              <span className="hidden lg:inline rounded bg-slate-800/90 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 shrink-0">
+                📍 {focused.locationName}
               </span>
               {focusedUlt && (
                 <span
@@ -750,16 +759,6 @@ export function App() {
                   {focusedUlt.shortName}
                 </span>
               )}
-              {focused.speedBoots && (
-                <span className="text-[10px]" title="Giày Tốc +18%">
-                  🥾
-                </span>
-              )}
-              {focused.passiveGem && (
-                <span className="text-[10px]" title="Ngọc Nội Tại +15%">
-                  💎
-                </span>
-              )}
               {focused.corroded && (
                 <span className="rounded bg-rose-500/25 border border-rose-500/50 px-1 text-[9px] font-black text-rose-300 shrink-0">
                   ĂN MÒN
@@ -767,8 +766,37 @@ export function App() {
               )}
             </div>
 
+            {/* Dual-Weapon 2-Slot Strip ([1] / [2]) */}
+            <div className="flex items-center gap-1 shrink-0">
+              {[0, 1].map((slotIdx) => {
+                const slot = focused.weapons[slotIdx as 0 | 1];
+                const isActive = focused.activeWeaponIdx === slotIdx;
+                const wCfg = slot ? CLASS_CONFIGS[slot.classId] : null;
+                const rCfg = slot ? RARITY_CONFIGS[slot.rarity] : null;
+                return (
+                  <div
+                    key={slotIdx}
+                    className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-black transition-all ${
+                      isActive
+                        ? 'border-amber-400 bg-amber-500/20 text-white shadow-sm'
+                        : 'border-slate-700/80 bg-slate-900/75 text-slate-400'
+                    }`}
+                  >
+                    <span className="text-[8px] text-amber-300">{slotIdx + 1}</span>
+                    {wCfg && rCfg ? (
+                      <span style={{ color: rCfg.hex }}>{wCfg.weaponName}</span>
+                    ) : (
+                      <span className="text-slate-500">
+                        {slotIdx === 0 ? 'Tay Trắng' : 'Trống'}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
             {/* Compact HP / Armor / Stamina Strip */}
-            <div className="flex items-center gap-2 flex-1 min-w-[130px] max-w-[220px]">
+            <div className="flex items-center gap-2 flex-1 min-w-[110px] max-w-[190px]">
               <div className="flex-1 space-y-1">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800 relative">
                   <div
@@ -800,11 +828,8 @@ export function App() {
 
             {/* Compact Gear & Kills */}
             <div className="hidden md:flex items-center gap-1.5 text-[10px] font-bold shrink-0">
-              <span style={{ color: focusedWeaponRarity.hex }}>
-                ⚔️{focusedWeaponRarity.name}
-              </span>
               <span style={{ color: focusedArmorRarity.hex }}>
-                🛡️{focusedArmorRarity.name}
+                🛡️{focused.armor > 0 ? focusedArmorRarity.name : '0'}
               </span>
               <span className="text-emerald-300">🧪{focused.potions}</span>
               <span className="text-rose-400">{focused.kills}K</span>

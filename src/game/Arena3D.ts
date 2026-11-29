@@ -9,6 +9,7 @@ import {
   CLASS_LIST,
   DASH_COOLDOWN_MS,
   DASH_DURATION_MS,
+  DASH_SPEED,
   DASH_STAMINA_COST,
   ESCAPE_COOLDOWN_MS,
   FIGHTER_RADIUS,
@@ -25,26 +26,38 @@ import {
   STAGGER_PARRY_MS,
   ULTIMATE_CONFIGS,
   ULTIMATE_LIST,
+  UNARMED_CONFIG,
+  WEAPON_SWAP_COOLDOWN_MS,
 } from './constants';
 import {
   AttackKind,
+  BridgeRect,
   Bush,
   CameraMode,
   ExplosiveTrap,
   Fighter,
+  FighterClassId,
   HudSnapshot,
   LootChest,
   Obstacle,
   Projectile,
   RarityId,
+  RiverSegment,
   SkillScrollDrop,
   SkySwordFX,
+  StormZone,
   WaterPool,
 } from './types';
 import { AIActions, updateBotAI } from './ai';
 import { soundFX } from './sound';
 import { createFighterRig3D, FighterRig3D, updateFighterRig3D } from './models3d';
-import { buildDetailedGroundMesh, populateWorldArchitecture3D } from './worldBuilder3d';
+import {
+  buildDetailedGroundMesh,
+  getLocationName,
+  LANDMARK_ZONES,
+  populateWorldArchitecture3D,
+  resolveRiverCollision,
+} from './worldBuilder3d';
 import { tiktokCaster } from './caster';
 
 interface FloatingText2D {
@@ -118,7 +131,7 @@ export class Arena3DEngine {
 
   private worldGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
-  private stormWallMesh!: THREE.Mesh;
+  private stormWallMeshes: THREE.Mesh[] = [];
   private stormTargetRing!: THREE.Mesh;
 
   // Entity arrays
@@ -136,6 +149,8 @@ export class Arena3DEngine {
   private obstacles: Obstacle[] = [];
   private bushes: Bush[] = [];
   private waterPools: WaterPool[] = [];
+  private bridges: BridgeRect[] = [];
+  private riverSegments: RiverSegment[] = [];
   private chests: LootChest[] = [];
   private scrolls: SkillScrollDrop[] = [];
   private projectiles: Projectile[] = [];
@@ -151,16 +166,14 @@ export class Arena3DEngine {
   private killFeedSeq = 1;
   private entitySeq = 1;
 
-  // Storm state for 8000x8000 map
-  private stormCenterX = MAP_SIZE / 2;
-  private stormCenterY = MAP_SIZE / 2;
-  private stormTargetCenterX = MAP_SIZE / 2;
-  private stormTargetCenterY = MAP_SIZE / 2;
-  private stormRadius = 4800;
-  private stormTargetRadius = 3400;
+  // Eccentric Random Multi-Zone Storm State (16,000x16,000px Map)
+  private stormZones: StormZone[] = [];
+  private finalStormX = MAP_SIZE / 2;
+  private finalStormY = MAP_SIZE / 2;
   private stormPhase = 1;
   private stormTimer = 0;
   private matchTimeSec = 0;
+  private ambientCasterTimer = 0;
 
   // Camera & Wide MOBA Zoom + Look-Ahead (ZERO Camera Shake!)
   public cameraMode: CameraMode = 'auto';
@@ -185,7 +198,7 @@ export class Arena3DEngine {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private projVec = new THREE.Vector3();
 
-  // Loop, Hit-Stop (40ms Parry Impact) & HUD
+  // Loop, Hit-Stop (35ms Parry Impact) & HUD
   private rafId = 0;
   private lastFrameTime = 0;
   private hitStopTimer = 0;
@@ -195,10 +208,10 @@ export class Arena3DEngine {
   private destroyed = false;
 
   // Reusable geometries for dynamic VFX
-  private sparkGeo = new THREE.BoxGeometry(3.2, 3.2, 3.2);
-  private arrowGeo = new THREE.BoxGeometry(2.6, 2.6, 26);
-  private shurikenGeo = new THREE.OctahedronGeometry(5.5, 0);
-  private skySwordGeo = new THREE.ConeGeometry(4.5, 42, 6);
+  private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
+  private arrowGeo = new THREE.BoxGeometry(3.0, 3.0, 28);
+  private shurikenGeo = new THREE.OctahedronGeometry(5.8, 0);
+  private skySwordGeo = new THREE.ConeGeometry(5.0, 46, 6);
   private afterimageGeo = new THREE.CapsuleGeometry(8.5, 22, 4, 8);
 
   constructor(container: HTMLElement, onHudUpdate: (snap: HudSnapshot) => void) {
@@ -221,14 +234,14 @@ export class Arena3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
     this.renderer.domElement.style.height = '100vh';
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. HiDPI 2D Overlay Canvas (razor-sharp overhead HP bars, names, PARRY! text)
+    // 2. HiDPI 2D Overlay Canvas
     this.overlayCanvas = document.createElement('canvas');
     this.overlayCanvas.style.position = 'fixed';
     this.overlayCanvas.style.inset = '0';
@@ -240,31 +253,31 @@ export class Arena3DEngine {
     this.overlayCtx = this.overlayCanvas.getContext('2d')!;
     this.resizeOverlay();
 
-    // 3. Scene with Moonlit Dark Fantasy / Naraka Wuxia Atmosphere
+    // 3. Bright Daylight Stylized MOBA Atmosphere (Blue Sky + Warm Sunlight!)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x070d1a);
-    this.scene.fog = new THREE.FogExp2(0x070d1a, 0.00022);
+    this.scene.background = new THREE.Color(0x87ceeb);
+    this.scene.fog = new THREE.FogExp2(0xbbe1fa, 0.000085);
 
     // 4. Perspective Camera (55-degree MOBA Top-Down)
     this.camera = new THREE.PerspectiveCamera(
       44,
       window.innerWidth / window.innerHeight,
       20,
-      4800
+      6200
     );
 
-    // 5. Moonlit Indigo + Warm Rim Lighting + Real Shadows
-    const hemiLight = new THREE.HemisphereLight(0x8bb8ff, 0x2a1b36, 1.15);
+    // 5. Vibrant Daylight Lighting: Sky Blue Hemisphere + Warm Golden Sun (2.3 intensity)
+    const hemiLight = new THREE.HemisphereLight(0x87ceeb, 0xd4c4a8, 1.35);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xcce0ff, 1.85);
-    this.sunLight.position.set(MAP_SIZE / 2 + 420, 760, MAP_SIZE / 2 + 320);
+    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 2.3);
+    this.sunLight.position.set(MAP_SIZE / 2 + 520, 880, MAP_SIZE / 2 + 380);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
     this.sunLight.shadow.camera.near = 100;
-    this.sunLight.shadow.camera.far = 2200;
-    const d = 950;
+    this.sunLight.shadow.camera.far = 2600;
+    const d = 1050;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -273,21 +286,21 @@ export class Arena3DEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Warm golden rim fill light following the camera focus so hero armor gleams dramatically
-    this.heroFillLight = new THREE.PointLight(0xffb454, 480, 760, 1.4);
-    this.heroFillLight.position.set(MAP_SIZE / 2, 160, MAP_SIZE / 2);
+    // Subtle warm accent rim light following camera focus
+    this.heroFillLight = new THREE.PointLight(0xffe0a3, 240, 680, 1.5);
+    this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Selective Glow Post-Processing (UnrealBloomPass for weapons, runes, lanterns & VFX!)
+    // 5B. Crisp Daylight Selective Bloom (glows Anime/Tiên Hiệp skills & chest pillars!)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.52, // crisp vibrant glow strength
-      0.38, // tight halo radius
-      0.72  // selective threshold so only emissive weapons/runes/lanterns/VFX bloom!
+      0.42,
+      0.35,
+      0.84
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -295,7 +308,7 @@ export class Arena3DEngine {
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
 
-    // 6. Build Ground Plane & 3D Storm Wall
+    // 6. Build Ground Plane & 3 Multi-Zone Storm Walls
     this.buildBrightGround();
     this.buildStormWall();
 
@@ -337,31 +350,34 @@ export class Arena3DEngine {
   }
 
   /**
-   * Towering Translucent 3D Energy Storm Wall (Vòng Bo Tường Năng Lượng Dựng Đứng)
+   * 3 Towering Translucent 3D Energy Storm Walls (supports 3 split Safe Zones in Phases 1-2!)
    */
   private buildStormWall(): void {
-    const wallGeo = new THREE.CylinderGeometry(1, 1, 210, 72, 1, true);
-    const wallMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.34,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.stormWallMesh = new THREE.Mesh(wallGeo, wallMat);
-    this.stormWallMesh.position.set(MAP_SIZE / 2, 105, MAP_SIZE / 2);
-    this.scene.add(this.stormWallMesh);
+    const wallGeo = new THREE.CylinderGeometry(1, 1, 260, 72, 1, true);
+    for (let i = 0; i < 3; i++) {
+      const wallMat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? 0xef4444 : i === 1 ? 0xf97316 : 0xec4899,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(wallGeo, wallMat);
+      mesh.position.set(MAP_SIZE / 2, 130, MAP_SIZE / 2);
+      this.scene.add(mesh);
+      this.stormWallMeshes.push(mesh);
+    }
 
     const targetGeo = new THREE.RingGeometry(0.992, 1.0, 64);
     const targetMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.65,
       side: THREE.DoubleSide,
     });
     this.stormTargetRing = new THREE.Mesh(targetGeo, targetMat);
     this.stormTargetRing.rotation.x = -Math.PI / 2;
-    this.stormTargetRing.position.set(MAP_SIZE / 2, 2, MAP_SIZE / 2);
+    this.stormTargetRing.position.set(MAP_SIZE / 2, 2.5, MAP_SIZE / 2);
     this.scene.add(this.stormTargetRing);
   }
 
@@ -395,6 +411,9 @@ export class Arena3DEngine {
     else if (code === 'Space') this.triggerDash(player, player.facing);
     else if (code === 'KeyE' || code === 'ShiftLeft' || code === 'ShiftRight') {
       this.triggerParry(player);
+    } else if (code === 'Tab' || code === 'Digit1' || code === 'Digit2') {
+      e.preventDefault();
+      this.swapWeapon(player, false, player.facing);
     } else if (code === 'KeyF') this.startAttack(player, 'special', player.facing);
     else if (code === 'KeyJ') this.startAttack(player, 'light', player.facing);
     else if (code === 'KeyK') this.startAttack(player, 'heavy', player.facing);
@@ -458,7 +477,7 @@ export class Arena3DEngine {
     }
   };
 
-  // === RESET & BUILD 3D WORLD ===
+  // === RESET & BUILD 16,000x16,000 3D WORLD ===
   public resetMatch(): void {
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
@@ -489,16 +508,44 @@ export class Arena3DEngine {
     this.killFeed = [];
     this.winnerSnapshot = null;
     this.matchTimeSec = 0;
+    this.ambientCasterTimer = 0;
     this.hitStopTimer = 0;
 
-    // 8000x8000 Storm Eye
-    const offsetAngle = Math.random() * Math.PI * 2;
-    this.stormCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle) * 700;
-    this.stormCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle) * 700;
-    this.stormTargetCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle + 0.9) * 420;
-    this.stormTargetCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle + 0.9) * 420;
-    this.stormRadius = 4800;
-    this.stormTargetRadius = 3400;
+    // 1. Build 16,000x16,000 Bright Daylight Terrain (River, 4 Bridges, 24 Open Houses, Mountains!)
+    const built = populateWorldArchitecture3D(this.worldGroup);
+    this.obstacles = built.obstacles;
+    this.bushes = built.bushes;
+    this.waterPools = built.waterPools;
+    this.bridges = built.bridges;
+    this.riverSegments = built.riverSegments;
+    this.campfireMeshes = built.campfireMeshes;
+    this.bannerMeshes = built.bannerMeshes;
+    this.fireflyMeshes = built.fireflyMeshes;
+
+    // 2. ECCENTRIC RANDOM MULTI-ZONE STORM (NEVER fixed at map center!)
+    const finalCandidates = [
+      ...this.bridges.map((b) => ({ x: b.x, y: b.y })),
+      ...LANDMARK_ZONES.filter((z) => z.name !== 'Quảng Trường Thiên Đàn').map((z) => ({
+        x: z.x + (Math.random() - 0.5) * 900,
+        y: z.y + (Math.random() - 0.5) * 900,
+      })),
+    ];
+    const pickedFinal = finalCandidates[Math.floor(Math.random() * finalCandidates.length)];
+    this.finalStormX = clamp(pickedFinal.x, 2200, MAP_SIZE - 2200);
+    this.finalStormY = clamp(pickedFinal.y, 2200, MAP_SIZE - 2200);
+
+    // Phase 1-2: 3 SEPARATE RANDOM SAFE ZONES across different corners of the 16k map!
+    const z1x = 3400 + Math.random() * 2400;
+    const z1y = 3000 + Math.random() * 2200;
+    const z2x = 10400 + Math.random() * 2800;
+    const z2y = 3000 + Math.random() * 2400;
+    const z3x = 5800 + Math.random() * 4400;
+    const z3y = 10200 + Math.random() * 2600;
+    this.stormZones = [
+      { id: 1, x: z1x, y: z1y, radius: 4800, targetX: z1x, targetY: z1y, targetRadius: 3400 },
+      { id: 2, x: z2x, y: z2y, radius: 4800, targetX: z2x, targetY: z2y, targetRadius: 3400 },
+      { id: 3, x: z3x, y: z3y, radius: 5000, targetX: z3x, targetY: z3y, targetRadius: 3600 },
+    ];
     this.stormPhase = 1;
     this.stormTimer = 0;
 
@@ -508,100 +555,91 @@ export class Arena3DEngine {
     this.joyX = 0;
     this.joyY = 0;
 
-    // 1. Build 8000x8000 3D World Architecture (Cổ Trấn, Rừng Trúc + Đom Đóm, Bát Quái + Cờ Chiến, Doanh Trại)
-    const built = populateWorldArchitecture3D(this.worldGroup);
-    this.obstacles = built.obstacles;
-    this.bushes = built.bushes;
-    this.waterPools = built.waterPools;
-    this.campfireMeshes = built.campfireMeshes;
-    this.bannerMeshes = built.bannerMeshes;
-    this.fireflyMeshes = built.fireflyMeshes;
-
-    const cx = MAP_SIZE / 2;
-    const cy = MAP_SIZE / 2;
-
-    // 2. Spawn 120 Loot Chests (including Gold Legendary & Red Mythic chests with Light Pillars!)
+    // 3. Spawn 215+ Loot Chests (Inside 24 Houses, on Đỉnh Kiếm Các, on Bridges & across 16k map!)
     let chestId = 1;
-    const campCenters: Array<[number, number]> = [
-      [cx, cy - 2750],
-      [cx, cy + 2750],
-      [cx - 2750, cy],
-      [cx + 2750, cy],
-    ];
-    for (const [campX, campY] of campCenters) {
-      for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * Math.PI * 2 + 0.3;
-        const rarity: RarityId =
-          k === 0 ? 'mythic' : k === 1 ? 'legendary' : k <= 3 ? 'epic' : 'rare';
-        const kinds: LootChest['lootKind'][] = ['weapon', 'armor', 'scroll', 'boots', 'gem'];
-        this.spawnChest(
-          chestId++,
-          campX + Math.cos(a) * 140,
-          campY + Math.sin(a) * 140,
-          rarity,
-          kinds[k % kinds.length]
-        );
-      }
+    for (const spot of built.chestSpots) {
+      const rRoll = Math.random();
+      const rarity: RarityId =
+        spot.rarityBias === 'high'
+          ? rRoll < 0.45
+            ? 'mythic'
+            : 'legendary'
+          : spot.rarityBias === 'mid'
+          ? rRoll < 0.22
+            ? 'legendary'
+            : rRoll < 0.65
+            ? 'epic'
+            : 'rare'
+          : 'rare';
+      const lootKind: LootChest['lootKind'] =
+        Math.random() < 0.62 ? 'weapon' : Math.random() < 0.8 ? 'armor' : 'scroll';
+      this.spawnChest(chestId++, spot.x, spot.y, rarity, lootKind);
     }
 
-    // 100 more chests spread across Cổ Trấn, Rừng Trúc, and Arena perimeter
-    for (let i = 0; i < 100; i++) {
-      const x = 420 + Math.random() * (MAP_SIZE - 840);
-      const y = 420 + Math.random() * (MAP_SIZE - 840);
+    // 180 more chests distributed on walkable land across all 16,000x16,000px
+    for (let i = 0; i < 180; i++) {
+      let x = 600 + Math.random() * (MAP_SIZE - 1200);
+      let y = 600 + Math.random() * (MAP_SIZE - 1200);
+      if (resolveRiverCollision(x, y, 60, this.riverSegments, this.bridges).blocked) {
+        y = y < 6000 ? 4400 : 7600;
+      }
       const roll = Math.random();
       const rarity: RarityId =
-        roll < 0.06
+        roll < 0.08
           ? 'mythic'
-          : roll < 0.2
+          : roll < 0.24
           ? 'legendary'
-          : roll < 0.48
+          : roll < 0.54
           ? 'epic'
-          : roll < 0.8
+          : roll < 0.82
           ? 'rare'
           : 'common';
       const lootRoll = Math.random();
       const lootKind: LootChest['lootKind'] =
-        lootRoll < 0.14
-          ? 'scroll'
-          : lootRoll < 0.36
+        lootRoll < 0.52
           ? 'weapon'
-          : lootRoll < 0.56
+          : lootRoll < 0.72
           ? 'armor'
-          : lootRoll < 0.7
+          : lootRoll < 0.82
+          ? 'scroll'
+          : lootRoll < 0.9
           ? 'boots'
-          : lootRoll < 0.84
+          : lootRoll < 0.96
           ? 'gem'
           : 'potion';
       this.spawnChest(chestId++, x, y, rarity, lootKind);
     }
 
-    // 18 Glowing Skill Scrolls directly on map
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
-      const dist = 600 + Math.random() * 2400;
-      this.spawnScroll(
-        cx + Math.cos(a) * dist,
-        cy + Math.sin(a) * dist,
-        ULTIMATE_LIST[i % ULTIMATE_LIST.length]
-      );
+    // 28 Glowing Skill Scrolls directly across the 16k realm
+    for (let i = 0; i < 28; i++) {
+      const x = 1200 + Math.random() * (MAP_SIZE - 2400);
+      let y = 1200 + Math.random() * (MAP_SIZE - 2400);
+      if (resolveRiverCollision(x, y, 60, this.riverSegments, this.bridges).blocked) {
+        y = 8000;
+      }
+      this.spawnScroll(x, y, ULTIMATE_LIST[i % ULTIMATE_LIST.length]);
     }
 
-    // 3. Spawn 60 Warriors with Real Vietnamese Gamer Nicknames spread across 8000x8000!
+    // 4. Spawn 60 Warriors FAR APART across 16,000x16,000px — ALL STARTING UNARMED (TAY TRẮNG)!
     const gamerNames = generateRealGamerNames(BOT_COUNT);
     for (let i = 0; i < BOT_COUNT; i++) {
       const classId = CLASS_LIST[i % CLASS_LIST.length];
       const cfg = CLASS_CONFIGS[classId];
-      const angle = (i / BOT_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
-      const dist = 680 + Math.random() * 2800;
-      let sx = clamp(cx + Math.cos(angle) * dist, 320, MAP_SIZE - 320);
-      let sy = clamp(cy + Math.sin(angle) * dist, 320, MAP_SIZE - 320);
+      // Even 8x8 grid jittered across 16,000px so everyone drops far apart and rushes to loot!
+      const gx = i % 8;
+      const gy = Math.floor(i / 8);
+      let sx = clamp(1200 + gx * 1950 + (Math.random() - 0.5) * 900, 480, MAP_SIZE - 480);
+      let sy = clamp(1200 + gy * 1950 + (Math.random() - 0.5) * 900, 480, MAP_SIZE - 480);
 
+      if (resolveRiverCollision(sx, sy, 80, this.riverSegments, this.bridges).blocked) {
+        sy = sy < 6000 ? 4500 : 7500;
+      }
       for (const obs of this.obstacles) {
         const d = Math.hypot(sx - obs.x, sy - obs.y);
-        if (d < obs.radius + FIGHTER_RADIUS + 18) {
+        if (d < obs.radius + FIGHTER_RADIUS + 24) {
           const a = Math.atan2(sy - obs.y, sx - obs.x);
-          sx = obs.x + Math.cos(a) * (obs.radius + FIGHTER_RADIUS + 22);
-          sy = obs.y + Math.sin(a) * (obs.radius + FIGHTER_RADIUS + 22);
+          sx = obs.x + Math.cos(a) * (obs.radius + FIGHTER_RADIUS + 28);
+          sy = obs.y + Math.sin(a) * (obs.radius + FIGHTER_RADIUS + 28);
         }
       }
 
@@ -617,10 +655,13 @@ export class Arena3DEngine {
         radius: FIGHTER_RADIUS,
         hp: cfg.maxHp,
         maxHp: cfg.maxHp,
-        armor: RARITY_CONFIGS.common.armorBonus,
+        armor: 0, // Starts with 0 armor until looted!
         maxArmor: RARITY_CONFIGS.common.armorBonus,
         stamina: cfg.maxStamina,
         maxStamina: cfg.maxStamina,
+        weapons: [null, null], // TAY TRẮNG (Unarmed)!
+        activeWeaponIdx: 0,
+        weaponSwapCooldown: 0,
         weaponRarity: 'common',
         armorRarity: 'common',
         potions: 1,
@@ -628,6 +669,7 @@ export class Arena3DEngine {
         kills: 0,
         parries: 0,
         damageDealt: 0,
+        locationName: getLocationName(sx, sy, this.bridges),
 
         ultimateId: null,
         ultimateCooldown: 0,
@@ -663,11 +705,11 @@ export class Arena3DEngine {
         walkPhase: Math.random() * 10,
 
         isPlayer: false,
-        aiIntention: 'Loot đồ đầu trận',
+        aiIntention: 'Tay trắng đi lục rương',
         aiTargetId: null,
         aiStrafeDir: Math.random() < 0.5 ? -1 : 1,
         aiDecisionTimer: Math.random() * 200,
-        aiSkillLevel: 0.65 + Math.random() * 0.33,
+        aiSkillLevel: 0.68 + Math.random() * 0.3,
         aiWanderAngle: Math.random() * Math.PI * 2,
         aiAggroTimer: 0,
         lastEnemyId: null,
@@ -684,8 +726,8 @@ export class Arena3DEngine {
     }
 
     this.focusedBotId = this.fighters[0]?.id ?? null;
-    this.camX = this.fighters[0]?.x ?? cx;
-    this.camZ = this.fighters[0]?.y ?? cy;
+    this.camX = this.fighters[0]?.x ?? MAP_SIZE / 2;
+    this.camZ = this.fighters[0]?.y ?? MAP_SIZE / 2;
 
     tiktokCaster.reset();
     tiktokCaster.trigger('match_start', {}, true);
@@ -843,14 +885,14 @@ export class Arena3DEngine {
   }
 
   public playerAction(
-    action: 'light' | 'heavy' | 'special' | 'parry' | 'dash' | 'escape' | 'heal' | 'ultimate'
+    action: 'light' | 'heavy' | 'special' | 'parry' | 'dash' | 'escape' | 'heal' | 'ultimate' | 'swap'
   ): void {
     if (this.cameraMode !== 'player' || this.playerBotId === null) return;
     const player = this.fighters.find((f) => f.id === this.playerBotId && f.alive);
     if (!player) return;
 
     let aimAngle = player.facing;
-    let nearestD2 = 420 * 420;
+    let nearestD2 = 460 * 460;
     for (const f of this.fighters) {
       if (!f.alive || f.id === player.id) continue;
       const d2 = (f.x - player.x) ** 2 + (f.y - player.y) ** 2;
@@ -860,7 +902,8 @@ export class Arena3DEngine {
       }
     }
 
-    if (action === 'escape') this.triggerEscape(player);
+    if (action === 'swap') this.swapWeapon(player, true, aimAngle);
+    else if (action === 'escape') this.triggerEscape(player);
     else if (action === 'parry') this.triggerParry(player);
     else if (action === 'dash') {
       const dashAng =
@@ -887,6 +930,7 @@ export class Arena3DEngine {
     tiktokCaster.interruptAndTrigger('switch_focus', {
       name: target.name,
       className: CLASS_CONFIGS[target.classId].name,
+      location: target.locationName,
     });
   }
 
@@ -1114,87 +1158,145 @@ export class Arena3DEngine {
     return Math.hypot(x - this.camX, y - this.camZ) < 1100 / Math.max(0.4, this.currentZoom);
   }
 
-  // === COMBAT ACTIONS ===
+  // === COMBAT ACTIONS (DUAL-WEAPON SWAP & UNARMED SUPPORT) ===
+  private swapWeapon = (f: Fighter, triggerSlash = false, angle?: number): void => {
+    if (!f.alive || f.weaponSwapCooldown > 0) return;
+    const otherIdx: 0 | 1 = f.activeWeaponIdx === 0 ? 1 : 0;
+    const otherSlot = f.weapons[otherIdx];
+    if (!otherSlot) return;
+
+    f.activeWeaponIdx = otherIdx;
+    f.weaponRarity = otherSlot.rarity;
+    f.weaponSwapCooldown = WEAPON_SWAP_COOLDOWN_MS;
+    const wCfg = CLASS_CONFIGS[otherSlot.classId];
+
+    if (this.isNearCamera(f.x, f.y)) {
+      this.spawnRing3D(f.x, f.y, 72, wCfg.color, 260);
+      this.spawnFloatingText(f.x, f.y, `ĐỔI: ${wCfg.weaponName}!`, wCfg.accentHex, 13, 520);
+      soundFX.playDash();
+    }
+    if (this.isFocusedCombat(f.id)) {
+      tiktokCaster.trigger('weapon_swap', {
+        name: f.name,
+        weaponName: wCfg.weaponName,
+        location: f.locationName,
+      });
+    }
+    if (triggerSlash && !f.attack && f.staggerTimer <= 0) {
+      this.startAttack(f, 'light', angle ?? f.facing);
+    }
+  };
+
+  private spawnPrismaticParryBurst(x: number, y: number): void {
+    // 5-Color Prismatic Shockwave Rings + Vertical Pillar of Light!
+    const rainbow = [0xfef08a, 0x38bdf8, 0xf43f5e, 0xc026d3, 0x10b981];
+    rainbow.forEach((col, idx) => {
+      this.spawnRing3D(x, y, 78 + idx * 18, col, 260 + idx * 45);
+    });
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(16, 26, 220, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    pillar.position.set(x, 110, y);
+    this.fxGroup.add(pillar);
+    this.afterimages3D.push({ mesh: pillar, life: 320, maxLife: 320 });
+  }
+
   private startAttack = (f: Fighter, kind: AttackKind, angle: number): void => {
     if (!f.alive || f.staggerTimer > 0 || f.dashTimer > 0 || f.attack !== null) return;
-    const cfg = CLASS_CONFIGS[f.classId];
-    if (kind === 'special' && f.specialCooldown > 0) kind = 'heavy';
+    const activeSlot = f.weapons[f.activeWeaponIdx];
+    const weaponClassId: FighterClassId | 'unarmed' = activeSlot ? activeSlot.classId : 'unarmed';
+    const cfg = activeSlot ? CLASS_CONFIGS[activeSlot.classId] : CLASS_CONFIGS[f.classId];
+    if (kind === 'special' && (f.specialCooldown > 0 || !activeSlot)) kind = 'heavy';
 
     f.healTimer = 0;
     f.facing = angle;
 
-    const rarityMult = RARITY_CONFIGS[f.weaponRarity].damageMult;
-    let startup = cfg.lightStartup;
-    let active = cfg.lightActive;
-    let recovery = cfg.lightRecovery;
-    let damage = cfg.lightDamage * rarityMult;
-    let range = cfg.range;
-    let arcRad = cfg.arcRad;
+    const rarityMult = activeSlot ? RARITY_CONFIGS[activeSlot.rarity].damageMult : 1.0;
+    let startup = activeSlot ? cfg.lightStartup : UNARMED_CONFIG.startupMs;
+    let active = activeSlot ? cfg.lightActive : UNARMED_CONFIG.activeMs;
+    let recovery = activeSlot ? cfg.lightRecovery : UNARMED_CONFIG.recoveryMs;
+    let damage = (activeSlot ? cfg.lightDamage : UNARMED_CONFIG.lightDamage) * rarityMult;
+    let range = activeSlot ? cfg.range : UNARMED_CONFIG.range;
+    let arcRad = activeSlot ? cfg.arcRad : UNARMED_CONFIG.arcRad;
     let hyperArmor = false;
     let knockUp = false;
-    let pierceArmor = f.classId === 'spear' || f.classId === 'archer';
+    let pierceArmor = weaponClassId === 'spear' || weaponClassId === 'archer';
 
     if (kind === 'light') {
-      f.comboStep = (f.comboStep % 4) + 1;
-      f.comboResetTimer = 1450;
-      if (f.comboStep === 4 && !cfg.isRanged) {
-        damage *= 1.35;
+      f.comboStep = (f.comboStep % 8) + 1; // Rapid 6-8 hit combo chains!
+      f.comboResetTimer = 1550;
+      if ((f.comboStep === 4 || f.comboStep === 8) && !cfg.isRanged) {
+        damage *= 1.38;
         knockUp = true;
       }
     } else if (kind === 'heavy') {
-      startup = cfg.heavyStartup;
-      active = cfg.heavyActive;
-      recovery = cfg.heavyRecovery;
-      damage = cfg.heavyDamage * rarityMult;
-      range = cfg.range * 1.08;
-      hyperArmor = cfg.hyperArmorOnHeavy;
-      knockUp = f.classId === 'sword';
-      pierceArmor = f.classId === 'spear' || f.classId === 'greatsword' || f.classId === 'archer';
-      f.comboStep = Math.min(4, f.comboStep + 1);
-      f.comboResetTimer = 1450;
-    } else if (kind === 'special') {
+      startup = activeSlot ? cfg.heavyStartup : UNARMED_CONFIG.startupMs * 1.4;
+      active = activeSlot ? cfg.heavyActive : UNARMED_CONFIG.activeMs * 1.2;
+      recovery = activeSlot ? cfg.heavyRecovery : UNARMED_CONFIG.recoveryMs * 1.3;
+      damage = (activeSlot ? cfg.heavyDamage : UNARMED_CONFIG.heavyDamage) * rarityMult;
+      range = range * 1.1;
+      hyperArmor = Boolean(activeSlot && cfg.hyperArmorOnHeavy);
+      knockUp = weaponClassId === 'sword' || weaponClassId === 'greatsword';
+      pierceArmor = weaponClassId === 'spear' || weaponClassId === 'greatsword' || weaponClassId === 'archer';
+      f.comboStep = Math.min(8, f.comboStep + 1);
+      f.comboResetTimer = 1550;
+    } else if (kind === 'special' && activeSlot) {
       startup = cfg.specialStartup;
       active = cfg.specialActive;
       recovery = cfg.specialRecovery;
       damage = cfg.specialDamage * rarityMult;
       f.specialCooldown = cfg.specialCooldown;
 
-      if (f.classId === 'greatsword') {
+      if (weaponClassId === 'greatsword') {
         arcRad = Math.PI * 2;
-        range = cfg.range * 1.25;
+        range = cfg.range * 1.3;
         hyperArmor = true;
-      } else if (f.classId === 'spear') {
-        range = cfg.range * 1.32;
+        knockUp = true;
+      } else if (weaponClassId === 'spear') {
+        range = cfg.range * 1.36;
         pierceArmor = true;
-      } else if (f.classId === 'sword' || f.classId === 'assassin') {
-        f.vx = Math.cos(angle) * 350;
-        f.vy = Math.sin(angle) * 350;
-        knockUp = f.classId === 'sword';
-      } else if (f.classId === 'tangmen') {
+      } else if (weaponClassId === 'sword' || weaponClassId === 'assassin') {
+        f.vx = Math.cos(angle) * 460;
+        f.vy = Math.sin(angle) * 460;
+        knockUp = weaponClassId === 'sword';
+        if (weaponClassId === 'assassin' && this.isNearCamera(f.x, f.y)) {
+          this.spawnAfterimages3D(f, angle);
+        }
+      } else if (weaponClassId === 'tangmen') {
         const trapId = this.entitySeq++;
         this.traps.push({
           id: trapId,
           ownerId: f.id,
           x: f.x,
           y: f.y,
-          radius: 56,
+          radius: 64,
           damage: Math.round(damage),
           life: 12000,
-          armedTimer: 350,
+          armedTimer: 320,
         });
         const tMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(16, 18, 4, 12),
-          new THREE.MeshBasicMaterial({ color: 0xec4899, transparent: true, opacity: 0.75 })
+          new THREE.CylinderGeometry(18, 22, 6, 12),
+          new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.78 })
         );
-        tMesh.position.set(f.x, 2, f.y);
+        tMesh.position.set(f.x, 3, f.y);
         this.fxGroup.add(tMesh);
         this.trapMeshes.set(trapId, tMesh);
 
         f.dashTimer = DASH_DURATION_MS;
-        f.dashVx = -Math.cos(angle) * 480;
-        f.dashVy = -Math.sin(angle) * 480;
+        f.dashVx = -Math.cos(angle) * 660;
+        f.dashVy = -Math.sin(angle) * 660;
         if (this.isNearCamera(f.x, f.y)) {
-          this.spawnFloatingText(f.x, f.y, 'BẪY NỔ!', '#ec4899', 13);
+          this.spawnRing3D(f.x, f.y, 85, 0xa855f7, 380);
+          this.spawnRing3D(f.x, f.y, 65, 0x22c55e, 340);
+          this.spawnFloatingText(f.x, f.y, 'BẪY KHÓI ĐỘC!', '#c084fc', 13);
           soundFX.playDash();
         }
         return;
@@ -1219,11 +1321,12 @@ export class Arena3DEngine {
       pierceArmor,
       swingDir: f.comboStep % 2 === 0 ? -1 : 1,
       fired: false,
+      weaponClassId,
     };
 
-    if (!cfg.isRanged) {
-      f.vx = Math.cos(angle) * 65;
-      f.vy = Math.sin(angle) * 65;
+    if (!activeSlot || !cfg.isRanged) {
+      f.vx = Math.cos(angle) * 95;
+      f.vy = Math.sin(angle) * 95;
     } else {
       f.vx *= 0.35;
       f.vy *= 0.35;
@@ -1291,13 +1394,14 @@ export class Arena3DEngine {
         ];
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(pts),
-          new THREE.LineBasicMaterial({ color: 0xfacc15, linewidth: 3 })
+          new THREE.LineBasicMaterial({ color: 0xd946ef, linewidth: 3 })
         );
         this.fxGroup.add(line);
-        this.lightnings3D.push({ line, life: 360, maxLife: 360 });
+        this.lightnings3D.push({ line, life: 420, maxLife: 420 });
+        this.spawnAfterimages3D(f, angle);
         prevX = t.x;
         prevY = t.y;
-        this.applyDirectDamage(f, t, 115, true, true);
+        this.applyDirectDamage(f, t, 120, true, true);
       }
       if (targets.length > 0) {
         const last = targets[targets.length - 1];
@@ -1308,9 +1412,19 @@ export class Arena3DEngine {
       f.invulnerableTimer = 2500;
       f.stamina = f.maxStamina;
     } else if (f.ultimateId === 'bao_tien') {
-      for (let i = 0; i < 12; i++) {
-        const spread = -0.62 + (i / 11) * 1.24;
-        this.spawnProjectile(f, angle + spread, 760, 72, 0x34d399, 'ult_arrow', true, false);
+      const rainbow = [0xf43f5e, 0xf97316, 0xfacc15, 0x10b981, 0x38bdf8, 0xa855f7];
+      for (let i = 0; i < 14; i++) {
+        const spread = -0.66 + (i / 13) * 1.32;
+        this.spawnProjectile(
+          f,
+          angle + spread,
+          840,
+          76,
+          rainbow[i % rainbow.length],
+          'ult_arrow',
+          true,
+          false
+        );
       }
     }
   };
@@ -1383,9 +1497,12 @@ export class Arena3DEngine {
     f.dashTimer = DASH_DURATION_MS;
     f.dashCooldown = DASH_COOLDOWN_MS;
     f.facing = angle;
-    f.dashVx = Math.cos(angle) * 590;
-    f.dashVy = Math.sin(angle) * 590;
-    if (this.isNearCamera(f.x, f.y)) soundFX.playDash();
+    f.dashVx = Math.cos(angle) * DASH_SPEED;
+    f.dashVy = Math.sin(angle) * DASH_SPEED;
+    if (this.isNearCamera(f.x, f.y)) {
+      if (f.classId === 'assassin') this.spawnAfterimages3D(f, angle);
+      soundFX.playDash();
+    }
   };
 
   private triggerEscape = (f: Fighter): void => {
@@ -1455,27 +1572,72 @@ export class Arena3DEngine {
     const dtSec = dtMs / 1000;
     this.matchTimeSec += dtSec;
 
-    // 1. Storm (50s phases on 8000x8000 map)
+    // 1. ECCENTRIC RANDOM MULTI-ZONE STORM (3 Split Zones in Phase 1-2 -> Shifting Merge to Random Final Point!)
     this.stormTimer += dtSec;
-    if (this.stormTimer >= 50 && this.stormPhase < 5) {
+    if (this.stormTimer >= 42 && this.stormPhase < 5) {
       this.stormTimer = 0;
       this.stormPhase++;
-      const targets = [3400, 2200, 1300, 640, 200];
-      this.stormTargetRadius = targets[this.stormPhase - 1] ?? 200;
-      if (this.stormPhase >= 4) {
-        this.stormTargetCenterX = MAP_SIZE / 2;
-        this.stormTargetCenterY = MAP_SIZE / 2;
-      } else {
-        this.stormTargetCenterX = MAP_SIZE / 2 + (Math.random() - 0.5) * 680;
-        this.stormTargetCenterY = MAP_SIZE / 2 + (Math.random() - 0.5) * 680;
+      if (this.stormPhase === 2) {
+        // Shift each of the 3 zones eccentrically & shrink
+        for (const z of this.stormZones) {
+          z.targetX = clamp(z.x + (this.finalStormX - z.x) * 0.35 + (Math.random() - 0.5) * 900, 1800, MAP_SIZE - 1800);
+          z.targetY = clamp(z.y + (this.finalStormY - z.y) * 0.35 + (Math.random() - 0.5) * 900, 1800, MAP_SIZE - 1800);
+          z.targetRadius = 2400;
+        }
+      } else if (this.stormPhase === 3) {
+        // All 3 zones converge toward the random eccentric final point!
+        for (const z of this.stormZones) {
+          z.targetX = this.finalStormX;
+          z.targetY = this.finalStormY;
+          z.targetRadius = 1850;
+        }
+      } else if (this.stormPhase === 4) {
+        // Merge into 1 tight shifting final safe zone!
+        const lead = this.stormZones[0];
+        this.stormZones = [
+          {
+            id: 1,
+            x: lead ? lead.x : this.finalStormX,
+            y: lead ? lead.y : this.finalStormY,
+            radius: lead ? Math.max(lead.radius, 1800) : 1850,
+            targetX: this.finalStormX,
+            targetY: this.finalStormY,
+            targetRadius: 850,
+          },
+        ];
+      } else if (this.stormPhase === 5 && this.stormZones[0]) {
+        this.stormZones[0].targetX = this.finalStormX;
+        this.stormZones[0].targetY = this.finalStormY;
+        this.stormZones[0].targetRadius = 240;
       }
       tiktokCaster.trigger('storm', { phase: this.stormPhase });
     }
-    if (this.stormRadius > this.stormTargetRadius) {
-      this.stormRadius = Math.max(this.stormTargetRadius, this.stormRadius - 32 * dtSec);
+
+    for (const z of this.stormZones) {
+      if (z.radius > z.targetRadius) {
+        z.radius = Math.max(z.targetRadius, z.radius - 46 * dtSec);
+      }
+      z.x += (z.targetX - z.x) * 0.24 * dtSec;
+      z.y += (z.targetY - z.y) * 0.24 * dtSec;
     }
-    this.stormCenterX += (this.stormTargetCenterX - this.stormCenterX) * 0.16 * dtSec;
-    this.stormCenterY += (this.stormTargetCenterY - this.stormCenterY) * 0.16 * dtSec;
+
+    // 1B. Continuous Context-Aware Narration every ~4.8s for focused character!
+    this.ambientCasterTimer += dtMs;
+    if (this.ambientCasterTimer >= 4800) {
+      this.ambientCasterTimer = 0;
+      const foc = this.fighters.find((f) => f.id === this.focusedBotId && f.alive);
+      if (foc) {
+        const opp = foc.aiTargetId
+          ? this.fighters.find((o) => o.id === foc.aiTargetId && o.alive)
+          : null;
+        tiktokCaster.trigger('ambient_action', {
+          name: foc.name,
+          opponent: opp?.name,
+          location: foc.locationName,
+          intention: foc.aiIntention,
+        });
+      }
+    }
 
     // 2. Player Movement
     if (this.cameraMode === 'player' && this.playerBotId !== null) {
@@ -1493,9 +1655,8 @@ export class Arena3DEngine {
       scrolls: this.scrolls,
       projectiles: this.projectiles,
       bushes: this.bushes,
-      stormCenterX: this.stormCenterX,
-      stormCenterY: this.stormCenterY,
-      stormRadius: this.stormRadius,
+      stormZones: this.stormZones,
+      bridges: this.bridges,
       matchTimeSec: this.matchTimeSec,
     };
     const aiActions: AIActions = {
@@ -1505,9 +1666,10 @@ export class Arena3DEngine {
       triggerEscape: this.triggerEscape,
       startHeal: this.startHeal,
       triggerUltimate: this.triggerUltimate,
+      swapWeapon: this.swapWeapon,
       onBushChase: (bot) => {
         if (this.isFocusedCombat(bot.id)) {
-          tiktokCaster.trigger('bush_chase', { name: bot.name });
+          tiktokCaster.trigger('bush_chase', { name: bot.name, location: bot.locationName });
         }
       },
     };
@@ -1521,13 +1683,11 @@ export class Arena3DEngine {
       aliveCount++;
       lastAlive = f;
 
-      // Exact Perfect Timing Dodge/Parry expiration check:
-      // If 220ms window ends WITHOUT catching an enemy hit -> 0.25s stumble + 4.5s CD!
       if (f.parryWindowTimer > 0) {
         f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dtMs);
         if (f.parryWindowTimer === 0 && !f.parryTriggeredHit) {
-          f.parryCooldown = PARRY_COOLDOWN_MS; // 4.5s penalty!
-          f.staggerTimer = Math.max(f.staggerTimer, PARRY_MISS_STUMBLE_MS); // 0.25s stumble!
+          f.parryCooldown = PARRY_COOLDOWN_MS;
+          f.staggerTimer = Math.max(f.staggerTimer, PARRY_MISS_STUMBLE_MS);
           f.dodgeChain = 0;
           if (this.isNearCamera(f.x, f.y)) {
             this.spawnFloatingText(f.x, f.y, 'Hụt nhịp!', '#94a3b8', 11, 450);
@@ -1540,6 +1700,7 @@ export class Arena3DEngine {
       if (f.specialCooldown > 0) f.specialCooldown = Math.max(0, f.specialCooldown - dtMs);
       if (f.escapeCooldown > 0) f.escapeCooldown = Math.max(0, f.escapeCooldown - dtMs);
       if (f.ultimateCooldown > 0) f.ultimateCooldown = Math.max(0, f.ultimateCooldown - dtMs);
+      if (f.weaponSwapCooldown > 0) f.weaponSwapCooldown = Math.max(0, f.weaponSwapCooldown - dtMs);
       if (f.invulnerableTimer > 0) f.invulnerableTimer = Math.max(0, f.invulnerableTimer - dtMs);
       if (f.poisonSlowTimer > 0) f.poisonSlowTimer = Math.max(0, f.poisonSlowTimer - dtMs);
       if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dtMs);
@@ -1552,11 +1713,19 @@ export class Arena3DEngine {
 
       f.lastActionIntensity = Math.max(0, f.lastActionIntensity - dtSec * 12);
       if (f.dashTimer <= 0 && !f.attack) {
-        f.stamina = Math.min(f.maxStamina, f.stamina + 26 * dtSec);
+        f.stamina = Math.min(f.maxStamina, f.stamina + 30 * dtSec);
       }
 
-      const distCenter = Math.hypot(f.x - this.stormCenterX, f.y - this.stormCenterY);
-      f.corroded = distCenter > this.stormRadius;
+      // Multi-Zone Storm Safety: safe if inside ANY active storm zone!
+      let insideSafe = false;
+      for (let zIdx = 0; zIdx < this.stormZones.length; zIdx++) {
+        const z = this.stormZones[zIdx];
+        if (Math.hypot(f.x - z.x, f.y - z.y) <= z.radius) {
+          insideSafe = true;
+          break;
+        }
+      }
+      f.corroded = !insideSafe;
       if (f.corroded) {
         f.healTimer = 0;
         f.hp -= (14 + this.stormPhase * 8) * dtSec;
@@ -1586,7 +1755,7 @@ export class Arena3DEngine {
         f.dashTimer = Math.max(0, f.dashTimer - dtMs);
         f.x += f.dashVx * dtSec;
         f.y += f.dashVy * dtSec;
-        f.walkPhase += dtSec * 14;
+        f.walkPhase += dtSec * 16;
       } else {
         f.x += f.vx * dtSec;
         f.y += f.vy * dtSec;
@@ -1598,10 +1767,17 @@ export class Arena3DEngine {
         }
       }
 
-      f.x = clamp(f.x, 36, MAP_SIZE - 36);
-      f.y = clamp(f.y, 36, MAP_SIZE - 36);
+      f.x = clamp(f.x, 48, MAP_SIZE - 48);
+      f.y = clamp(f.y, 48, MAP_SIZE - 48);
 
-      // Obstacles
+      // Physical Impassable River Collision (Forces crossing over the 4 Bridges!)
+      const riverHit = resolveRiverCollision(f.x, f.y, f.radius, this.riverSegments, this.bridges);
+      if (riverHit.blocked) {
+        f.x += riverHit.pushX;
+        f.y += riverHit.pushY;
+      }
+
+      // Obstacles (House Walls, Mountains, Pillars, Trees)
       for (const obs of this.obstacles) {
         const dx = f.x - obs.x;
         const dy = f.y - obs.y;
@@ -1614,6 +1790,9 @@ export class Arena3DEngine {
           f.y += (dy / d) * push;
         }
       }
+
+      // Update live terrain zone name for HUD & AI Caster
+      f.locationName = getLocationName(f.x, f.y, this.bridges);
 
       // Bushes
       let insideBush = false;
@@ -1791,17 +1970,46 @@ export class Arena3DEngine {
         this.spawnFloatingText(f.x, f.y, 'Ngọc Nội Tại +15%', '#f472b6', 11, 500);
       }
     } else if (chest.lootKind === 'weapon') {
-      if (rCfg.tier > RARITY_CONFIGS[f.weaponRarity].tier) {
+      // Pick weapon class: first slot prefers hero's native class; second slot prefers complementary (ranged <-> melee)!
+      let wClass: FighterClassId;
+      if (!f.weapons[0]) {
+        wClass = f.classId;
+        f.weapons[0] = { classId: wClass, rarity: chest.rarity };
+        f.activeWeaponIdx = 0;
         f.weaponRarity = chest.rarity;
-        if (this.isNearCamera(f.x, f.y)) {
-          this.spawnFloatingText(f.x, f.y, `VK ${rCfg.name}`, rCfg.hex, 11, 500);
-        }
-        if (this.isFocusedCombat(f.id) && (chest.rarity === 'legendary' || chest.rarity === 'mythic')) {
-          tiktokCaster.trigger('loot_epic', { name: f.name, item: `Vũ khí ${rCfg.name}` });
+      } else if (!f.weapons[1]) {
+        const slot0Ranged = CLASS_CONFIGS[f.weapons[0].classId].isRanged;
+        const pool = CLASS_LIST.filter((c) => CLASS_CONFIGS[c].isRanged !== slot0Ranged);
+        wClass = pool[Math.floor(Math.random() * pool.length)];
+        f.weapons[1] = { classId: wClass, rarity: chest.rarity };
+      } else {
+        // Upgrade whichever slot has lower tier!
+        const t0 = RARITY_CONFIGS[f.weapons[0].rarity].tier;
+        const t1 = RARITY_CONFIGS[f.weapons[1].rarity].tier;
+        const upgradeIdx: 0 | 1 = t0 <= t1 ? 0 : 1;
+        const curTier = Math.min(t0, t1);
+        if (rCfg.tier > curTier) {
+          wClass = f.weapons[upgradeIdx]!.classId;
+          f.weapons[upgradeIdx] = { classId: wClass, rarity: chest.rarity };
+          if (f.activeWeaponIdx === upgradeIdx) f.weaponRarity = chest.rarity;
+        } else {
+          return;
         }
       }
+
+      const wName = CLASS_CONFIGS[wClass].weaponName;
+      if (this.isNearCamera(f.x, f.y)) {
+        this.spawnFloatingText(f.x, f.y, `${wName} ${rCfg.name}`, rCfg.hex, 12, 540);
+      }
+      if (this.isFocusedCombat(f.id) && (chest.rarity === 'legendary' || chest.rarity === 'mythic')) {
+        tiktokCaster.trigger('loot_epic', {
+          name: f.name,
+          item: `${wName} ${rCfg.name}`,
+          location: f.locationName,
+        });
+      }
     } else if (chest.lootKind === 'armor') {
-      if (rCfg.tier >= RARITY_CONFIGS[f.armorRarity].tier) {
+      if (rCfg.tier >= RARITY_CONFIGS[f.armorRarity].tier || f.armor === 0) {
         f.armorRarity = chest.rarity;
         f.maxArmor = rCfg.armorBonus;
         f.armor = rCfg.armorBonus;
@@ -1809,7 +2017,11 @@ export class Arena3DEngine {
           this.spawnFloatingText(f.x, f.y, `Giáp ${rCfg.name}`, rCfg.hex, 11, 500);
         }
         if (this.isFocusedCombat(f.id) && (chest.rarity === 'legendary' || chest.rarity === 'mythic')) {
-          tiktokCaster.trigger('loot_epic', { name: f.name, item: `Giáp ${rCfg.name}` });
+          tiktokCaster.trigger('loot_epic', {
+            name: f.name,
+            item: `Giáp ${rCfg.name}`,
+            location: f.locationName,
+          });
         }
       }
     } else {
@@ -1824,22 +2036,24 @@ export class Arena3DEngine {
     const atk = attacker.attack;
     if (!atk) return;
     atk.timer += dtMs;
-    const cfg = CLASS_CONFIGS[attacker.classId];
+    const wClass = atk.weaponClassId;
+    const isRanged = wClass === 'archer' || wClass === 'tangmen';
 
     if (atk.phase === 'startup') {
       if (atk.timer >= atk.startupMs) {
         atk.phase = 'active';
         atk.timer = 0;
-        if (cfg.isRanged) {
-          if (attacker.classId === 'archer') {
+        if (isRanged) {
+          if (wClass === 'archer') {
+            const rainbow = [0x10b981, 0x38bdf8, 0xfacc15, 0xf43f5e, 0xa855f7];
             if (atk.kind === 'special') {
               for (let k = -2; k <= 2; k++) {
                 this.spawnProjectile(
                   attacker,
-                  atk.angle + k * 0.16,
-                  690,
+                  atk.angle + k * 0.15,
+                  790,
                   atk.damage,
-                  0x84cc16,
+                  rainbow[k + 2],
                   'arrow',
                   true,
                   false
@@ -1849,22 +2063,22 @@ export class Arena3DEngine {
               this.spawnProjectile(
                 attacker,
                 atk.angle,
-                atk.kind === 'heavy' ? 780 : 650,
+                atk.kind === 'heavy' ? 880 : 740,
                 atk.damage,
-                0xbef264,
+                atk.kind === 'heavy' ? 0x10b981 : 0x38bdf8,
                 'arrow',
                 atk.kind === 'heavy',
                 false
               );
             }
-          } else if (attacker.classId === 'tangmen') {
+          } else if (wClass === 'tangmen') {
             for (let k = -1; k <= 1; k++) {
               this.spawnProjectile(
                 attacker,
                 atk.angle + k * 0.18,
-                610,
+                700,
                 atk.damage,
-                0xec4899,
+                k === 0 ? 0xa855f7 : 0x22c55e,
                 'shuriken',
                 false,
                 true
@@ -1873,23 +2087,55 @@ export class Arena3DEngine {
           }
           return;
         }
-        // 3D Slash Arc!
+
+        // ANIME / TIÊN HIỆP CLASS-SPECIFIC MULTI-LAYER VFX!
         if (this.isNearCamera(attacker.x, attacker.y)) {
-          this.spawnSlash3D(
-            attacker.x,
-            attacker.y,
-            atk.angle,
-            atk.arcRad,
-            atk.range,
-            atk.hyperArmor ? 0xf59e0b : cfg.color
-          );
+          if (wClass === 'sword') {
+            // Fiery Gold-Red Dual Crescent Sword-Qi!
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xff3b00);
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad * 0.85, atk.range * 0.88, 0xfde047);
+          } else if (wClass === 'assassin') {
+            // Neon Purple Lightning Web + Slash!
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xc026d3);
+            const endX = attacker.x + Math.cos(atk.angle) * atk.range;
+            const endY = attacker.y + Math.sin(atk.angle) * atk.range;
+            const pts = [
+              new THREE.Vector3(attacker.x, 24, attacker.y),
+              new THREE.Vector3((attacker.x + endX) / 2 + (Math.random() - 0.5) * 28, 30, (attacker.y + endY) / 2),
+              new THREE.Vector3(endX, 24, endY),
+            ];
+            const line = new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints(pts),
+              new THREE.LineBasicMaterial({ color: 0xe879f9 })
+            );
+            this.fxGroup.add(line);
+            this.lightnings3D.push({ line, life: 220, maxLife: 220 });
+          } else if (wClass === 'greatsword') {
+            // Molten Lava Aura + Erupting Fire Pillar!
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xff4500);
+            if (atk.kind !== 'light') {
+              const fx = attacker.x + Math.cos(atk.angle) * (atk.range * 0.72);
+              const fy = attacker.y + Math.sin(atk.angle) * (atk.range * 0.72);
+              this.spawnRing3D(fx, fy, 92, 0xff4500, 340);
+              this.spawnRing3D(fx, fy, 62, 0xfacc15, 280);
+            }
+          } else if (wClass === 'spear') {
+            // Swirling Ice-Water Dragon Spiral Thrust!
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0x0ea5e9);
+            const tipX = attacker.x + Math.cos(atk.angle) * atk.range;
+            const tipY = attacker.y + Math.sin(atk.angle) * atk.range;
+            this.spawnRing3D(tipX, tipY, 64, 0x67e8f9, 260);
+          } else {
+            // Unarmed Martial Fist Aura
+            this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xf8fafc);
+          }
         }
       }
       return;
     }
 
     if (atk.phase === 'active') {
-      if (!cfg.isRanged) {
+      if (!isRanged) {
         const hitRange = atk.range + FIGHTER_RADIUS;
         const hitRangeSq = hitRange * hitRange;
 
@@ -1915,7 +2161,8 @@ export class Arena3DEngine {
           const isSimultaneousClash =
             target.attack !== null &&
             target.attack.phase === 'active' &&
-            !CLASS_CONFIGS[target.classId].isRanged &&
+            target.attack.weaponClassId !== 'archer' &&
+            target.attack.weaponClassId !== 'tangmen' &&
             !target.attack.hitIds.has(attacker.id);
 
           if (target.parryWindowTimer > 0 || isSimultaneousClash) {
@@ -1941,12 +2188,12 @@ export class Arena3DEngine {
     // PERFECT TIMING = INSTANT 0s COOLDOWN RESET!
     defender.parryWindowTimer = 0;
     defender.parryTriggeredHit = true;
-    defender.parryCooldown = 0; // Reset ngay lập tức (0 giây)!
+    defender.parryCooldown = 0;
     defender.parries++;
     defender.dodgeChain++;
     defender.parryFlashTimer = 260;
-    defender.stamina = Math.min(defender.maxStamina, defender.stamina + 45);
-    defender.hp = Math.min(defender.maxHp, defender.hp + 70);
+    defender.stamina = Math.min(defender.maxStamina, defender.stamina + 48);
+    defender.hp = Math.min(defender.maxHp, defender.hp + 75);
     defender.lastActionIntensity += 105;
     attacker.lastActionIntensity += 105;
 
@@ -1954,20 +2201,19 @@ export class Arena3DEngine {
     attacker.staggerTimer = STAGGER_PARRY_MS;
     attacker.comboStep = 0;
 
-    // Slight shadow-step evade sideways
     const pushAngle = Math.atan2(attacker.y - defender.y, attacker.x - defender.x);
-    attacker.x += Math.cos(pushAngle) * 18;
-    attacker.y += Math.sin(pushAngle) * 18;
+    attacker.x += Math.cos(pushAngle) * 24;
+    attacker.y += Math.sin(pushAngle) * 24;
 
     const midX = (defender.x + attacker.x) * 0.5;
     const midY = (defender.y + attacker.y) * 0.5;
 
     if (this.isNearCamera(midX, midY)) {
-      this.spawnRing3D(midX, midY, 86, 0xfacc15, 260);
+      this.spawnPrismaticParryBurst(midX, midY);
       this.spawnParrySparks3D(midX, midY);
       this.spawnAfterimages3D(defender, pushAngle + Math.PI * 0.5);
       const popLabel = defender.dodgeChain >= 2 ? `NÉ CHUẨN x${defender.dodgeChain}!` : 'PARRY!';
-      this.spawnFloatingText(midX, midY, popLabel, '#facc15', 14, 500);
+      this.spawnFloatingText(midX, midY, popLabel, '#facc15', 14, 520);
       soundFX.playParry();
     }
 
@@ -2417,11 +2663,23 @@ export class Arena3DEngine {
       ff.position.y = 26 + Math.sin(nowSec * 2.4 + i * 1.7) * 14;
     }
 
-    // 4. Update 3D Energy Storm Wall
-    this.stormWallMesh.position.set(this.stormCenterX, 105, this.stormCenterY);
-    this.stormWallMesh.scale.set(this.stormRadius, 1, this.stormRadius);
-    this.stormTargetRing.position.set(this.stormTargetCenterX, 2, this.stormTargetCenterY);
-    this.stormTargetRing.scale.set(this.stormTargetRadius, this.stormTargetRadius, 1);
+    // 4. Update Multi-Zone 3D Energy Storm Walls (up to 3 simultaneous Safe Zones!)
+    for (let i = 0; i < this.stormWallMeshes.length; i++) {
+      const wall = this.stormWallMeshes[i];
+      const z = this.stormZones[i];
+      if (z) {
+        wall.visible = true;
+        wall.position.set(z.x, 130, z.y);
+        wall.scale.set(z.radius, 1, z.radius);
+      } else {
+        wall.visible = false;
+      }
+    }
+    const leadZ = this.stormZones[0];
+    if (leadZ) {
+      this.stormTargetRing.position.set(leadZ.targetX, 2.5, leadZ.targetY);
+      this.stormTargetRing.scale.set(leadZ.targetRadius, leadZ.targetRadius, 1);
+    }
 
     // 5. Update 3D Slashes
     for (let i = this.slashes3D.length - 1; i >= 0; i--) {
@@ -2613,12 +2871,18 @@ export class Arena3DEngine {
           maxArmor: foc.maxArmor,
           stamina: Math.round(foc.stamina),
           maxStamina: foc.maxStamina,
+          weapons: [foc.weapons[0], foc.weapons[1]] as [
+            Fighter['weapons'][0],
+            Fighter['weapons'][1]
+          ],
+          activeWeaponIdx: foc.activeWeaponIdx,
           weaponRarity: foc.weaponRarity,
           armorRarity: foc.armorRarity,
           potions: foc.potions,
           kills: foc.kills,
           parries: foc.parries,
           aiIntention: foc.aiIntention,
+          locationName: foc.locationName,
           isPlayer: foc.isPlayer,
           staggered: foc.staggerTimer > 0,
           inBush: foc.inBush,
@@ -2639,15 +2903,32 @@ export class Arena3DEngine {
         }
       : null;
 
+    const leadZone = this.stormZones[0] ?? {
+      x: MAP_SIZE / 2,
+      y: MAP_SIZE / 2,
+      radius: 4000,
+      targetX: this.finalStormX,
+      targetY: this.finalStormY,
+      targetRadius: 2000,
+    };
+
     this.onHudUpdate({
       aliveCount,
       totalCount: BOT_COUNT,
-      stormRadius: Math.round(this.stormRadius),
-      stormTargetRadius: Math.round(this.stormTargetRadius),
-      stormCenterX: this.stormCenterX / MAP_SIZE,
-      stormCenterY: this.stormCenterY / MAP_SIZE,
-      stormTargetCenterX: this.stormTargetCenterX / MAP_SIZE,
-      stormTargetCenterY: this.stormTargetCenterY / MAP_SIZE,
+      stormRadius: Math.round(leadZone.radius),
+      stormTargetRadius: Math.round(leadZone.targetRadius),
+      stormCenterX: leadZone.x / MAP_SIZE,
+      stormCenterY: leadZone.y / MAP_SIZE,
+      stormTargetCenterX: leadZone.targetX / MAP_SIZE,
+      stormTargetCenterY: leadZone.targetY / MAP_SIZE,
+      stormZones: this.stormZones.map((z) => ({
+        x: z.x / MAP_SIZE,
+        y: z.y / MAP_SIZE,
+        radius: z.radius,
+        targetX: z.targetX / MAP_SIZE,
+        targetY: z.targetY / MAP_SIZE,
+        targetRadius: z.targetRadius,
+      })),
       stormPhase: this.stormPhase,
       matchTimeSec: Math.floor(this.matchTimeSec),
       speedMultiplier: this.speedMultiplier,

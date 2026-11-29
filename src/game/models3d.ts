@@ -23,6 +23,10 @@ export interface FighterRig3D {
   weaponMat: THREE.MeshStandardMaterial;
   armorMat: THREE.MeshStandardMaterial;
   bodyMat: THREE.MeshStandardMaterial;
+  elemAuraMat: THREE.MeshBasicMaterial;
+  goldMat: THREE.MeshStandardMaterial;
+  weaponGroups: Partial<Record<FighterClassId, THREE.Group>>;
+  displayedWeaponClass: FighterClassId | null;
   baseColor: number;
 }
 
@@ -361,80 +365,13 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     bodyGroup.add(band);
   }
 
-  // === 7. OVERSIZED SHARP ELEMENTAL WEAPONS (ATTACHED TO WEAPON PIVOT) ===
+  // === 7. DYNAMIC DUAL-WEAPON PIVOT (Starts hidden when Unarmed / Tay Trắng!) ===
   const weaponPivot = new THREE.Group();
   weaponPivot.position.set(0, 22, 2);
+  weaponPivot.visible = false;
   bodyGroup.add(weaponPivot);
   const weaponGlowMeshes: THREE.Mesh[] = [];
-
-  if (classId === 'sword') {
-    const hilt = new THREE.Mesh(GEO.swordGuard, goldMat);
-    hilt.position.set(11, 0, 8);
-    weaponPivot.add(hilt);
-    const blade = new THREE.Mesh(GEO.swordBlade, weaponMat);
-    blade.position.set(11, 0, 9);
-    blade.castShadow = true;
-    weaponPivot.add(blade);
-    const core = new THREE.Mesh(GEO.swordCore, elemAuraMat);
-    core.position.set(11, 0.3, 10);
-    weaponPivot.add(core);
-    weaponGlowMeshes.push(blade);
-  } else if (classId === 'assassin') {
-    const bladeR = new THREE.Mesh(GEO.daggerBlade, weaponMat);
-    bladeR.position.set(12, 0, 6);
-    bladeR.rotation.y = 0.18;
-    weaponPivot.add(bladeR);
-    const bladeL = new THREE.Mesh(GEO.daggerBlade, weaponMat);
-    bladeL.position.set(-12, 0, 6);
-    bladeL.rotation.y = -0.18;
-    weaponPivot.add(bladeL);
-    weaponGlowMeshes.push(bladeR, bladeL);
-  } else if (classId === 'greatsword') {
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, 5), goldMat);
-    guard.position.set(13, 2, 7);
-    weaponPivot.add(guard);
-    const blade = new THREE.Mesh(GEO.greatswordBlade, weaponMat);
-    blade.position.set(13, 2, 8);
-    blade.castShadow = true;
-    weaponPivot.add(blade);
-    const flameCore = new THREE.Mesh(GEO.greatswordCore, elemAuraMat);
-    flameCore.position.set(13, 2.5, 10);
-    weaponPivot.add(flameCore);
-    weaponGlowMeshes.push(blade);
-  } else if (classId === 'spear') {
-    const shaft = new THREE.Mesh(GEO.spearShaft, goldMat);
-    shaft.rotation.x = Math.PI / 2;
-    shaft.position.set(12, 0, 14);
-    weaponPivot.add(shaft);
-    const tip = new THREE.Mesh(GEO.spearTip, weaponMat);
-    tip.position.set(12, 0, 52);
-    weaponPivot.add(tip);
-    const coil = new THREE.Mesh(new THREE.TorusGeometry(4.2, 1.1, 6, 12), elemAuraMat);
-    coil.position.set(12, 0, 51);
-    weaponPivot.add(coil);
-    weaponGlowMeshes.push(tip);
-  } else if (classId === 'archer') {
-    const bow = new THREE.Mesh(GEO.bowArc, weaponMat);
-    bow.rotation.x = Math.PI / 2;
-    bow.rotation.z = -Math.PI * 0.48;
-    bow.position.set(11, 3, 12);
-    weaponPivot.add(bow);
-    const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 34, 5), elemAuraMat);
-    energyArrow.rotation.x = Math.PI / 2;
-    energyArrow.position.set(11, 3, 20);
-    weaponPivot.add(energyArrow);
-    weaponGlowMeshes.push(bow);
-  } else {
-    const fan = new THREE.Mesh(GEO.fanBlade, weaponMat);
-    fan.position.set(12, 1, 14);
-    fan.rotation.y = Math.PI / 2;
-    weaponPivot.add(fan);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(19.5, 1.2, 6, 12, 1.56), elemAuraMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.set(12, 1.5, 14);
-    weaponPivot.add(rim);
-    weaponGlowMeshes.push(fan);
-  }
+  const weaponGroups: Partial<Record<FighterClassId, THREE.Group>> = {};
 
   // === 8. GROUND RUNE AURA, FOCUS RING, TELEGRAPH CONE & COMBAT SHIELDS ===
   const auraRing = new THREE.Mesh(
@@ -545,15 +482,89 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     weaponMat,
     armorMat,
     bodyMat,
+    elemAuraMat,
+    goldMat,
+    weaponGroups,
+    displayedWeaponClass: null,
     baseColor: cfg.color,
   };
 }
 
+function buildWeaponGroup3D(
+  wClass: FighterClassId,
+  weaponMat: THREE.MeshStandardMaterial,
+  elemAuraMat: THREE.MeshBasicMaterial,
+  goldMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const grp = new THREE.Group();
+  if (wClass === 'sword') {
+    const hilt = new THREE.Mesh(GEO.swordGuard, goldMat);
+    hilt.position.set(11, 0, 8);
+    grp.add(hilt);
+    const blade = new THREE.Mesh(GEO.swordBlade, weaponMat);
+    blade.position.set(11, 0, 9);
+    blade.castShadow = true;
+    grp.add(blade);
+    const core = new THREE.Mesh(GEO.swordCore, elemAuraMat);
+    core.position.set(11, 0.3, 10);
+    grp.add(core);
+  } else if (wClass === 'assassin') {
+    const bladeR = new THREE.Mesh(GEO.daggerBlade, weaponMat);
+    bladeR.position.set(12, 0, 6);
+    bladeR.rotation.y = 0.18;
+    grp.add(bladeR);
+    const bladeL = new THREE.Mesh(GEO.daggerBlade, weaponMat);
+    bladeL.position.set(-12, 0, 6);
+    bladeL.rotation.y = -0.18;
+    grp.add(bladeL);
+  } else if (wClass === 'greatsword') {
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, 5), goldMat);
+    guard.position.set(13, 2, 7);
+    grp.add(guard);
+    const blade = new THREE.Mesh(GEO.greatswordBlade, weaponMat);
+    blade.position.set(13, 2, 8);
+    blade.castShadow = true;
+    grp.add(blade);
+    const flameCore = new THREE.Mesh(GEO.greatswordCore, elemAuraMat);
+    flameCore.position.set(13, 2.5, 10);
+    grp.add(flameCore);
+  } else if (wClass === 'spear') {
+    const shaft = new THREE.Mesh(GEO.spearShaft, goldMat);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(12, 0, 14);
+    grp.add(shaft);
+    const tip = new THREE.Mesh(GEO.spearTip, weaponMat);
+    tip.position.set(12, 0, 52);
+    grp.add(tip);
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(4.2, 1.1, 6, 12), elemAuraMat);
+    coil.position.set(12, 0, 51);
+    grp.add(coil);
+  } else if (wClass === 'archer') {
+    const bow = new THREE.Mesh(GEO.bowArc, weaponMat);
+    bow.rotation.x = Math.PI / 2;
+    bow.rotation.z = -Math.PI * 0.48;
+    bow.position.set(11, 3, 12);
+    grp.add(bow);
+    const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 34, 5), elemAuraMat);
+    energyArrow.rotation.x = Math.PI / 2;
+    energyArrow.position.set(11, 3, 20);
+    grp.add(energyArrow);
+  } else {
+    const fan = new THREE.Mesh(GEO.fanBlade, weaponMat);
+    fan.position.set(12, 1, 14);
+    fan.rotation.y = Math.PI / 2;
+    grp.add(fan);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(19.5, 1.2, 6, 12, 1.56), elemAuraMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(12, 1.5, 14);
+    grp.add(rim);
+  }
+  return grp;
+}
+
 /**
  * Updates articulated multi-jointed 3D warrior animation every frame:
- * - True striding legs (legL / legR) & counter-swinging off-hand arm (armL)
- * - Billowing dynamic cape & rotating rune circle under feet
- * - Dramatic weapon wind-up, slash swing & ground attack telegraph cone
+ * - Supports Unarmed (Tay Trắng) & Instant Dual-Weapon 3D Mesh Switching!
  */
 export function updateFighterRig3D(
   rig: FighterRig3D,
@@ -566,6 +577,29 @@ export function updateFighterRig3D(
 
   rig.root.position.set(f.x, 0, f.y);
   rig.bodyGroup.rotation.y = Math.PI / 2 - f.facing;
+
+  // Dynamic 3D Dual-Weapon Switching (Unarmed vs Equipped Slot 1 / Slot 2)
+  const activeSlot = f.weapons[f.activeWeaponIdx];
+  const wantClass = activeSlot ? activeSlot.classId : null;
+  if (rig.displayedWeaponClass !== wantClass) {
+    if (rig.displayedWeaponClass && rig.weaponGroups[rig.displayedWeaponClass]) {
+      rig.weaponGroups[rig.displayedWeaponClass]!.visible = false;
+    }
+    rig.displayedWeaponClass = wantClass;
+    if (wantClass) {
+      let wGrp = rig.weaponGroups[wantClass];
+      if (!wGrp) {
+        wGrp = buildWeaponGroup3D(wantClass, rig.weaponMat, rig.elemAuraMat, rig.goldMat);
+        rig.weaponGroups[wantClass] = wGrp;
+        rig.weaponPivot.add(wGrp);
+      }
+      wGrp.visible = true;
+      rig.weaponPivot.visible = true;
+      rig.elemAuraMat.color.setHex(ELEMENTAL_GLOW[wantClass]);
+    } else {
+      rig.weaponPivot.visible = false;
+    }
+  }
 
   // Dynamic leg striding & arm swinging while running!
   const speed = Math.hypot(f.vx, f.vy);
@@ -586,9 +620,9 @@ export function updateFighterRig3D(
   rig.auraRing.rotation.z = nowSec * 1.2 + f.id;
 
   // Update Weapon & Armor Rarity Glow (5 tiers: White -> Blue -> Purple -> Gold -> Red!)
-  const wCfg = RARITY_CONFIGS[f.weaponRarity];
+  const wCfg = RARITY_CONFIGS[activeSlot ? activeSlot.rarity : f.weaponRarity];
   const aCfg = RARITY_CONFIGS[f.armorRarity];
-  const elemCol = ELEMENTAL_GLOW[f.classId];
+  const elemCol = ELEMENTAL_GLOW[wantClass ?? f.classId];
   rig.weaponMat.color.setHex(wCfg.color);
   rig.weaponMat.emissive.setHex(wCfg.tier >= 4 ? wCfg.color : elemCol);
   rig.weaponMat.emissiveIntensity = 0.65 + wCfg.tier * 0.28;

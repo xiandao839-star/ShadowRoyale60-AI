@@ -3,15 +3,19 @@ import {
   DASH_STAMINA_COST,
   RARITY_CONFIGS,
   ULTIMATE_CONFIGS,
+  UNARMED_CONFIG,
 } from './constants';
 import {
   AttackKind,
+  BridgeRect,
   Bush,
   Fighter,
   LootChest,
   Projectile,
   SkillScrollDrop,
+  StormZone,
 } from './types';
+import { getNearestBridge } from './worldBuilder3d';
 
 export interface AIWorldView {
   fighters: Fighter[];
@@ -19,9 +23,8 @@ export interface AIWorldView {
   scrolls: SkillScrollDrop[];
   projectiles: Projectile[];
   bushes: Bush[];
-  stormCenterX: number;
-  stormCenterY: number;
-  stormRadius: number;
+  stormZones: StormZone[];
+  bridges: BridgeRect[];
   matchTimeSec: number;
 }
 
@@ -32,6 +35,7 @@ export interface AIActions {
   triggerEscape: (f: Fighter) => void;
   startHeal: (f: Fighter) => void;
   triggerUltimate: (f: Fighter, angle: number) => void;
+  swapWeapon: (f: Fighter, triggerSlash?: boolean, angle?: number) => void;
   onBushChase?: (bot: Fighter) => void;
 }
 
@@ -39,6 +43,52 @@ function distSq(ax: number, ay: number, bx: number, by: number): number {
   const dx = ax - bx;
   const dy = ay - by;
   return dx * dx + dy * dy;
+}
+
+function isInsideAnySafeZone(x: number, y: number, zones: StormZone[], margin = 120): boolean {
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (Math.hypot(x - z.x, y - z.y) <= Math.max(80, z.radius - margin)) return true;
+  }
+  return false;
+}
+
+function getNearestSafeZone(x: number, y: number, zones: StormZone[]): StormZone | null {
+  let best: StormZone | null = null;
+  let bestD = Infinity;
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    const d = Math.hypot(x - z.x, y - z.y) - z.radius;
+    if (d < bestD) {
+      bestD = d;
+      best = z;
+    }
+  }
+  return best;
+}
+
+/**
+ * Steers across a bridge if the bot and destination are on opposite sides of the winding river.
+ */
+function steerWithBridges(
+  botX: number,
+  botY: number,
+  destX: number,
+  destY: number,
+  bridges: BridgeRect[]
+): number {
+  const riverBandTop = 5050;
+  const riverBandBot = 6750;
+  const crossesRiver =
+    (botY < riverBandTop && destY > riverBandBot) ||
+    (botY > riverBandBot && destY < riverBandTop);
+  if (crossesRiver && bridges.length > 0) {
+    const br = getNearestBridge((botX + destX) * 0.5, (botY + destY) * 0.5, bridges);
+    if (br && Math.hypot(br.x - botX, br.y - botY) > 130) {
+      return Math.atan2(br.y - botY, br.x - botX);
+    }
+  }
+  return Math.atan2(destY - botY, destX - botX);
 }
 
 export function updateBotAI(
@@ -49,16 +99,25 @@ export function updateBotAI(
 ): void {
   if (!bot.alive || bot.isPlayer) return;
 
-  const cfg = CLASS_CONFIGS[bot.classId];
+  const activeSlot = bot.weapons[bot.activeWeaponIdx];
+  const otherSlot = bot.weapons[bot.activeWeaponIdx === 0 ? 1 : 0];
+  const weaponCount = (bot.weapons[0] ? 1 : 0) + (bot.weapons[1] ? 1 : 0);
+  const isUnarmed = !activeSlot;
+
+  const baseCfg = CLASS_CONFIGS[bot.classId];
+  const activeCfg = activeSlot ? CLASS_CONFIGS[activeSlot.classId] : baseCfg;
+  const effectiveRange = activeSlot ? activeCfg.range : UNARMED_CONFIG.range;
+  const effectiveIsRanged = activeSlot ? activeCfg.isRanged : false;
+
   const slowMult = bot.poisonSlowTimer > 0 ? 0.65 : 1;
   const bootsMult = bot.speedBoots ? 1.18 : 1;
-  const moveSpd = cfg.moveSpeed * slowMult * bootsMult;
+  const moveSpd = baseCfg.moveSpeed * slowMult * bootsMult;
 
-  // 1. Staggered -> check Escape (25s CD)
+  // 1. Staggered -> check Escape (22s CD)
   if (bot.staggerTimer > 0) {
     bot.vx = 0;
     bot.vy = 0;
-    if (bot.staggerTimer > 450 && bot.escapeCooldown <= 0 && Math.random() < 0.14) {
+    if (bot.staggerTimer > 420 && bot.escapeCooldown <= 0 && Math.random() < 0.16) {
       bot.aiIntention = 'Dùng Thoát Hiểm!';
       actions.triggerEscape(bot);
       return;
@@ -85,23 +144,22 @@ export function updateBotAI(
 
   bot.aiDecisionTimer -= dtMs;
   if (bot.aiDecisionTimer <= 0) {
-    bot.aiDecisionTimer = 180 + Math.random() * 240;
+    bot.aiDecisionTimer = 160 + Math.random() * 210;
     if (Math.random() < 0.35) bot.aiStrafeDir *= -1;
     bot.aiWanderAngle += (Math.random() - 0.5) * 1.1;
   }
 
-  // === PRIORITY 0: REACTIVE PROJECTILE PARRY (Phản mũi tên / phi tiêu!) ===
-  if (bot.parryCooldown <= 0) {
+  // === PRIORITY 0: REACTIVE PROJECTILE PARRY ===
+  if (bot.parryCooldown <= 0 && !isUnarmed) {
     for (let i = 0; i < world.projectiles.length; i++) {
       const p = world.projectiles[i];
       if (p.ownerId === bot.id) continue;
       const d2 = distSq(bot.x, bot.y, p.x, p.y);
-      if (d2 < 110 * 110) {
-        // Check if projectile is flying toward bot
+      if (d2 < 125 * 125) {
         const toBotX = bot.x - p.x;
         const toBotY = bot.y - p.y;
         const dot = toBotX * p.vx + toBotY * p.vy;
-        if (dot > 0 && Math.random() < 0.36 * bot.aiSkillLevel) {
+        if (dot > 0 && Math.random() < 0.38 * bot.aiSkillLevel) {
           bot.facing = Math.atan2(p.y - bot.y, p.x - bot.x);
           bot.aiIntention = 'Parry phản đạn!';
           actions.triggerParry(bot);
@@ -113,14 +171,14 @@ export function updateBotAI(
 
   // Find nearest visible enemy
   let nearestEnemy: Fighter | null = null;
-  let nearestEnemyDistSq = 740 * 740;
+  let nearestEnemyDistSq = 860 * 860;
 
   for (let i = 0; i < world.fighters.length; i++) {
     const other = world.fighters[i];
     if (!other.alive || other.id === bot.id) continue;
 
     const d2 = distSq(bot.x, bot.y, other.x, other.y);
-    if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 165 * 165) {
+    if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 175 * 175) {
       continue;
     }
     if (d2 < nearestEnemyDistSq) {
@@ -144,19 +202,20 @@ export function updateBotAI(
     nearestEnemy &&
     nearestEnemy.attack &&
     nearestEnemy.attack.phase === 'startup' &&
-    !CLASS_CONFIGS[nearestEnemy.classId].isRanged
+    nearestEnemy.attack.weaponClassId !== 'archer' &&
+    nearestEnemy.attack.weaponClassId !== 'tangmen'
   ) {
-    const threatRange = nearestEnemy.attack.range + bot.radius + 28;
+    const threatRange = nearestEnemy.attack.range + bot.radius + 32;
     if (enemyDist <= threatRange) {
       const timeLeft = nearestEnemy.attack.startupMs - nearestEnemy.attack.timer;
-      if (timeLeft <= 220 && timeLeft >= 20) {
+      if (timeLeft <= 210 && timeLeft >= 15) {
         const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
         bot.facing = angleToEnemy;
 
         const parryChance =
-          (nearestEnemy.attack.kind !== 'light' ? 0.45 : 0.25) * bot.aiSkillLevel;
+          (nearestEnemy.attack.kind !== 'light' ? 0.46 : 0.28) * bot.aiSkillLevel;
 
-        if (!cfg.isRanged && bot.parryCooldown <= 0 && Math.random() < parryChance) {
+        if (!effectiveIsRanged && !isUnarmed && bot.parryCooldown <= 0 && Math.random() < parryChance) {
           bot.aiIntention = 'Canh Parry';
           actions.triggerParry(bot);
           return;
@@ -165,10 +224,10 @@ export function updateBotAI(
         if (
           bot.dashCooldown <= 0 &&
           bot.stamina >= DASH_STAMINA_COST &&
-          Math.random() < 0.36 * bot.aiSkillLevel
+          Math.random() < 0.4 * bot.aiSkillLevel
         ) {
-          bot.aiIntention = cfg.isRanged ? 'Lướt lùi giữ khoảng cách' : 'Lướt né đòn';
-          const dodgeAngle = cfg.isRanged
+          bot.aiIntention = effectiveIsRanged ? 'Lướt lùi giữ cự ly' : 'Lướt né đòn';
+          const dodgeAngle = effectiveIsRanged
             ? angleToEnemy + Math.PI
             : angleToEnemy + Math.PI * 0.55 * bot.aiStrafeDir;
           actions.triggerDash(bot, dodgeAngle);
@@ -178,34 +237,79 @@ export function updateBotAI(
     }
   }
 
-  // === PRIORITY 2: STORM ZONE SAFETY ===
-  const distToCenter = Math.hypot(bot.x - world.stormCenterX, bot.y - world.stormCenterY);
-  if (distToCenter > world.stormRadius - 110) {
-    const toCenterAngle = Math.atan2(world.stormCenterY - bot.y, world.stormCenterX - bot.x);
-    bot.facing = toCenterAngle;
-    bot.vx = Math.cos(toCenterAngle) * moveSpd;
-    bot.vy = Math.sin(toCenterAngle) * moveSpd;
-    bot.aiIntention = 'Chạy vào vòng bo';
+  // === PRIORITY 2: MULTI-ZONE ECCENTRIC STORM SAFETY (VIA BRIDGES!) ===
+  if (!isInsideAnySafeZone(bot.x, bot.y, world.stormZones, 120)) {
+    const targetZone = getNearestSafeZone(bot.x, bot.y, world.stormZones);
+    if (targetZone) {
+      const angle = steerWithBridges(bot.x, bot.y, targetZone.x, targetZone.y, world.bridges);
+      bot.facing = angle;
+      bot.vx = Math.cos(angle) * moveSpd;
+      bot.vy = Math.sin(angle) * moveSpd;
+      bot.aiIntention = 'Chạy bo qua cầu';
+      if (bot.dashCooldown <= 0 && bot.stamina >= 65) {
+        actions.triggerDash(bot, angle);
+      }
+      return;
+    }
+  }
+
+  // === PRIORITY 3: UNARMED EVASION & 50-SECOND LOOT RUSH (95% PRIORITY!) ===
+  const isEarlyLootPhase = world.matchTimeSec < 50;
+  if (isUnarmed && nearestEnemy && enemyDist < 260) {
+    // Unarmed! Dash away and sprint toward nearest chest instead of fist-fighting armed foes
+    const awayAngle = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
+    bot.facing = awayAngle;
+    bot.vx = Math.cos(awayAngle) * moveSpd;
+    bot.vy = Math.sin(awayAngle) * moveSpd;
+    bot.aiIntention = 'Tay trắng chạy tìm rương!';
+    if (bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+      actions.triggerDash(bot, awayAngle);
+    }
     return;
   }
 
-  // === PRIORITY 3: ULTIMATE SKILL CASTING (BÍ KÍP TUYỆT KỸ) ===
+  const wantsEarlyLoot = isEarlyLootPhase && (weaponCount < 2 || !bot.ultimateId || !bot.speedBoots);
+  if (wantsEarlyLoot || isUnarmed) {
+    // Search wide (2400px) for nearest unopened chest or scroll!
+    let bestChest: LootChest | null = null;
+    let bestChestD2 = 2400 * 2400;
+    for (let i = 0; i < world.chests.length; i++) {
+      const c = world.chests[i];
+      if (c.opened) continue;
+      if (!isInsideAnySafeZone(c.x, c.y, world.stormZones, 20)) continue;
+      const cd2 = distSq(bot.x, bot.y, c.x, c.y);
+      if (cd2 < bestChestD2) {
+        bestChestD2 = cd2;
+        bestChest = c;
+      }
+    }
+    if (bestChest && (isUnarmed || enemyDist > 160)) {
+      const angle = steerWithBridges(bot.x, bot.y, bestChest.x, bestChest.y, world.bridges);
+      bot.facing = angle;
+      bot.vx = Math.cos(angle) * moveSpd;
+      bot.vy = Math.sin(angle) * moveSpd;
+      bot.aiIntention = isUnarmed ? 'Đang lục rương tìm vũ khí' : 'Loot đủ 2 vũ khí & giáp';
+      return;
+    }
+  }
+
+  // === PRIORITY 4: ULTIMATE SKILL CASTING ===
   if (bot.ultimateId && bot.ultimateCooldown <= 0 && nearestEnemy) {
     const ultCfg = ULTIMATE_CONFIGS[bot.ultimateId];
     const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
-    if (bot.ultimateId === 'kim_chung' && bot.hp / bot.maxHp < 0.55 && enemyDist < 220) {
+    if (bot.ultimateId === 'kim_chung' && bot.hp / bot.maxHp < 0.55 && enemyDist < 240) {
       bot.aiIntention = `Tung ${ultCfg.shortName}!`;
       actions.triggerUltimate(bot, angleToEnemy);
       return;
     }
-    if (bot.ultimateId !== 'kim_chung' && enemyDist < 340 && Math.random() < 0.08) {
+    if (bot.ultimateId !== 'kim_chung' && enemyDist < 380 && Math.random() < 0.1) {
       bot.aiIntention = `Tung ${ultCfg.shortName}!`;
       actions.triggerUltimate(bot, angleToEnemy);
       return;
     }
   }
 
-  // === PRIORITY 4: LOW HP RETREAT & HEAL ===
+  // === PRIORITY 5: LOW HP RETREAT & HEAL ===
   const hpRatio = bot.hp / bot.maxHp;
   if (hpRatio < 0.28) {
     if (!bot.corroded && bot.potions > 0 && (enemyDist > 260 || bot.inBush)) {
@@ -213,46 +317,23 @@ export function updateBotAI(
       actions.startHeal(bot);
       return;
     }
-
-    let retreatAngle = nearestEnemy
+    const retreatAngle = nearestEnemy
       ? Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x)
-      : Math.atan2(world.stormCenterY - bot.y, world.stormCenterX - bot.x);
-
-    let bestBush: Bush | null = null;
-    let bestBushD2 = 440 * 440;
-    for (let i = 0; i < world.bushes.length; i++) {
-      const b = world.bushes[i];
-      const bd2 = distSq(bot.x, bot.y, b.x, b.y);
-      if (
-        bd2 < bestBushD2 &&
-        Math.hypot(b.x - world.stormCenterX, b.y - world.stormCenterY) < world.stormRadius - 60
-      ) {
-        bestBushD2 = bd2;
-        bestBush = b;
-      }
-    }
-    if (bestBush && bestBushD2 > 30 * 30) {
-      retreatAngle = Math.atan2(bestBush.y - bot.y, bestBush.x - bot.x);
-    }
-
+      : bot.aiWanderAngle;
     bot.facing = retreatAngle;
     bot.vx = Math.cos(retreatAngle) * moveSpd;
     bot.vy = Math.sin(retreatAngle) * moveSpd;
     bot.aiIntention = 'Rút lui hồi thể lực';
-
-    if (nearestEnemy && enemyDist < 150 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+    if (nearestEnemy && enemyDist < 170 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
       actions.triggerDash(bot, retreatAngle);
     }
     return;
   }
 
-  // === PRIORITY 5: PICK UP NEARBY SKILL SCROLL (CUỘN BÍ KÍP) ===
-  const isEarlyLootPhase = world.matchTimeSec < 60;
-  const scrollAggroDist = isEarlyLootPhase ? 170 : 160;
-  const scrollSearchRad = isEarlyLootPhase ? 860 : 520;
-  if (!bot.ultimateId && enemyDist > scrollAggroDist) {
+  // === PRIORITY 6: PICK UP NEARBY SKILL SCROLL OR UPGRADE CHEST ===
+  if (!bot.ultimateId && enemyDist > 200) {
     let bestScroll: SkillScrollDrop | null = null;
-    let bestScrollD2 = scrollSearchRad * scrollSearchRad;
+    let bestScrollD2 = 900 * 900;
     for (let i = 0; i < world.scrolls.length; i++) {
       const sc = world.scrolls[i];
       if (sc.picked) continue;
@@ -263,7 +344,7 @@ export function updateBotAI(
       }
     }
     if (bestScroll) {
-      const angle = Math.atan2(bestScroll.y - bot.y, bestScroll.x - bot.x);
+      const angle = steerWithBridges(bot.x, bot.y, bestScroll.x, bestScroll.y, world.bridges);
       bot.facing = angle;
       bot.vx = Math.cos(angle) * moveSpd;
       bot.vy = Math.sin(angle) * moveSpd;
@@ -272,85 +353,89 @@ export function updateBotAI(
     }
   }
 
-  // === PRIORITY 6: LOOT CHESTS (Strong priority in first 60s!) ===
-  const myWeaponTier = RARITY_CONFIGS[bot.weaponRarity].tier;
-  const wantsLoot =
-    isEarlyLootPhase
-      ? myWeaponTier < 4 || !bot.speedBoots || !bot.passiveGem
-      : myWeaponTier < 3 || bot.potions === 0;
-  const lootSafeDist = isEarlyLootPhase ? 175 : 220;
-  const lootSearchRad = isEarlyLootPhase ? 950 : 520;
-
-  if (wantsLoot && enemyDist > lootSafeDist) {
+  const myTier = activeSlot ? RARITY_CONFIGS[activeSlot.rarity].tier : 0;
+  if ((myTier < 3 || bot.potions === 0) && enemyDist > 280) {
     let bestChest: LootChest | null = null;
-    let bestChestD2 = lootSearchRad * lootSearchRad;
+    let bestChestD2 = 760 * 760;
     for (let i = 0; i < world.chests.length; i++) {
       const c = world.chests[i];
       if (c.opened) continue;
-      if (Math.hypot(c.x - world.stormCenterX, c.y - world.stormCenterY) > world.stormRadius - 40) {
-        continue;
-      }
+      if (!isInsideAnySafeZone(c.x, c.y, world.stormZones, 40)) continue;
       const cd2 = distSq(bot.x, bot.y, c.x, c.y);
       if (cd2 < bestChestD2) {
         bestChestD2 = cd2;
         bestChest = c;
       }
     }
-
     if (bestChest) {
-      const angle = Math.atan2(bestChest.y - bot.y, bestChest.x - bot.x);
+      const angle = steerWithBridges(bot.x, bot.y, bestChest.x, bestChest.y, world.bridges);
       bot.facing = angle;
       bot.vx = Math.cos(angle) * moveSpd;
       bot.vy = Math.sin(angle) * moveSpd;
-      bot.aiIntention = 'Loot đồ đầu trận';
+      bot.aiIntention = 'Lục rương nâng đồ';
       return;
     }
   }
 
-  // === PRIORITY 7: COMBAT (RANGED KITING vs MELEE FOOTSIES/COMBO) ===
+  // === PRIORITY 7: SMART DUAL-WEAPON SWAP & HIGH-SPEED COMBAT ===
   if (nearestEnemy) {
     bot.aiTargetId = nearestEnemy.id;
     const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
     bot.facing = angleToEnemy;
 
-    // --- RANGED AI (ARCHER & TANGMEN) ---
-    if (cfg.isRanged) {
-      const idealMin = bot.classId === 'archer' ? 230 : 180;
-      const idealMax = cfg.range * 0.88;
+    // DUAL-WEAPON SWAP COMBO LOGIC!
+    if (activeSlot && otherSlot && bot.weaponSwapCooldown <= 0) {
+      const otherIsRanged = CLASS_CONFIGS[otherSlot.classId].isRanged;
+      // Enemy far -> Swap to Ranged weapon to poke!
+      if (enemyDist > 210 && !effectiveIsRanged && otherIsRanged) {
+        bot.aiIntention = 'Đổi VK Tầm Xa tỉa địch!';
+        actions.swapWeapon(bot, false, angleToEnemy);
+        return;
+      }
+      // Enemy close OR staggered -> Weapon Swap Slash into Melee weapon!
+      if ((enemyDist <= 165 || nearestEnemy.staggerTimer > 0) && effectiveIsRanged && !otherIsRanged) {
+        bot.aiIntention = 'Đổi VK Cận Chiến nối Combo!';
+        actions.swapWeapon(bot, true, angleToEnemy);
+        return;
+      }
+    }
+
+    // --- RANGED AI (ARCHER / TANGMEN) ---
+    if (effectiveIsRanged) {
+      const idealMin = activeSlot?.classId === 'archer' ? 240 : 190;
+      const idealMax = effectiveRange * 0.88;
 
       if (enemyDist < idealMin) {
-        // Kite away! Tangmen drops explosive trap on special!
-        if (bot.classId === 'tangmen' && bot.specialCooldown <= 0 && enemyDist < 165) {
-          bot.aiIntention = 'Đặt Bẫy Nổ & Lướt lùi';
+        if (activeSlot?.classId === 'tangmen' && bot.specialCooldown <= 0 && enemyDist < 175) {
+          bot.aiIntention = 'Đặt Bẫy Khói Độc!';
           actions.startAttack(bot, 'special', angleToEnemy);
           return;
         }
-        if (enemyDist < 135 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+        if (enemyDist < 145 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
           bot.aiIntention = 'Lướt lùi thả diều';
           actions.triggerDash(bot, angleToEnemy + Math.PI);
           return;
         }
-        bot.aiIntention = 'Thả diều giữ cự ly';
+        bot.aiIntention = 'Thả diều tầm xa';
         const kiteAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.4;
         bot.vx = Math.cos(kiteAngle) * moveSpd;
         bot.vy = Math.sin(kiteAngle) * moveSpd;
       } else if (enemyDist > idealMax) {
         bot.aiIntention = 'Áp sát tầm bắn';
-        bot.vx = Math.cos(angleToEnemy) * moveSpd * 0.92;
-        bot.vy = Math.sin(angleToEnemy) * moveSpd * 0.92;
+        bot.vx = Math.cos(angleToEnemy) * moveSpd * 0.94;
+        bot.vy = Math.sin(angleToEnemy) * moveSpd * 0.94;
       } else {
-        // Strafe & Shoot!
         bot.aiIntention =
-          bot.classId === 'archer' ? 'Ngắm bắn Trường Cung' : 'Phóng Phi Tiêu Độc';
+          activeSlot?.classId === 'archer' ? 'Bắn Cầu Vồng Tiễn' : 'Phóng Ám Khí Độc';
         const strafeAngle = angleToEnemy + Math.PI * 0.5 * bot.aiStrafeDir;
-        bot.vx = Math.cos(strafeAngle) * moveSpd * 0.72;
-        bot.vy = Math.sin(strafeAngle) * moveSpd * 0.72;
+        bot.vx = Math.cos(strafeAngle) * moveSpd * 0.75;
+        bot.vy = Math.sin(strafeAngle) * moveSpd * 0.75;
 
-        if (Math.random() < 0.085) {
+        if (Math.random() < 0.11) {
           const kind: AttackKind =
-            bot.specialCooldown <= 0 && Math.random() < 0.35
+            bot.specialCooldown <= 0 && Math.random() < 0.36
               ? 'special'
-              : Math.random() < 0.32
+              : Math.random() < 0.34
               ? 'heavy'
               : 'light';
           actions.startAttack(bot, kind, angleToEnemy);
@@ -359,103 +444,55 @@ export function updateBotAI(
       return;
     }
 
-    // --- MELEE AI (SWORD, ASSASSIN, GREATSWORD, SPEAR) ---
+    // --- MELEE AI (6-8 HIT RAPID COMBOS!) ---
     if (nearestEnemy.staggerTimer > 0) {
-      if (enemyDist <= cfg.range + 16) {
-        bot.aiIntention = 'Tung Combo 4 thức';
+      if (enemyDist <= effectiveRange + 20) {
+        bot.aiIntention = 'Nối chuỗi Combo 8 thức!';
         const nextKind: AttackKind =
-          bot.comboStep >= 3 && bot.specialCooldown <= 0
+          bot.comboStep >= 5 && bot.specialCooldown <= 0
             ? 'special'
-            : bot.comboStep >= 2
+            : bot.comboStep >= 3
             ? 'heavy'
             : 'light';
         actions.startAttack(bot, nextKind, angleToEnemy);
         return;
       } else {
-        bot.aiIntention = 'Áp sát nối Combo';
-        bot.vx = Math.cos(angleToEnemy) * moveSpd * 1.06;
-        bot.vy = Math.sin(angleToEnemy) * moveSpd * 1.06;
+        bot.aiIntention = 'Lao tới nối Combo';
+        bot.vx = Math.cos(angleToEnemy) * moveSpd * 1.08;
+        bot.vy = Math.sin(angleToEnemy) * moveSpd * 1.08;
         return;
       }
     }
 
-    if (nearestEnemy.attack && nearestEnemy.attack.phase === 'recovery' && enemyDist <= cfg.range + 48) {
-      bot.aiIntention = 'Trừng phạt đánh hụt';
-      if (enemyDist <= cfg.range + 10) {
-        const punishKind: AttackKind =
-          bot.specialCooldown <= 0 ? 'special' : Math.random() < 0.55 ? 'heavy' : 'light';
-        actions.startAttack(bot, punishKind, angleToEnemy);
-        return;
-      } else if (bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
-        actions.triggerDash(bot, angleToEnemy);
-        return;
-      }
-    }
-
-    if (bot.stamina < 24 && enemyDist < cfg.range + 75) {
-      bot.aiIntention = 'Rút lui hồi thể lực';
-      const backAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.4;
-      bot.vx = Math.cos(backAngle) * moveSpd * 0.9;
-      bot.vy = Math.sin(backAngle) * moveSpd * 0.9;
-      return;
-    }
-
-    const enemyRange = CLASS_CONFIGS[nearestEnemy.classId].range;
-    const idealDist = Math.max(cfg.range * 0.85, Math.min(115, enemyRange * 0.92));
-
-    if (enemyDist > cfg.range + 95) {
-      bot.aiIntention =
-        bot.inBush && cfg.stealthInBush ? 'Tàng hình rình rập' : 'Áp sát giao tranh';
-      const approachAngle = angleToEnemy + bot.aiStrafeDir * 0.22;
+    if (enemyDist > effectiveRange + 95) {
+      bot.aiIntention = 'Áp sát giao tranh';
+      const approachAngle = angleToEnemy + bot.aiStrafeDir * 0.18;
       bot.vx = Math.cos(approachAngle) * moveSpd;
       bot.vy = Math.sin(approachAngle) * moveSpd;
       return;
     }
 
-    const footsieWave = Math.sin(performance.now() * 0.0045 + bot.id);
-    if (enemyDist > cfg.range + 10) {
-      bot.aiIntention = 'Đang nhử đòn';
-      const moveAngle = angleToEnemy + (footsieWave > 0 ? 0.55 : 1.15) * bot.aiStrafeDir;
-      bot.vx = Math.cos(moveAngle) * moveSpd * 0.88;
-      bot.vy = Math.sin(moveAngle) * moveSpd * 0.88;
+    const strafeAngle = angleToEnemy + Math.PI * 0.5 * bot.aiStrafeDir;
+    bot.vx = Math.cos(strafeAngle) * moveSpd * 0.72;
+    bot.vy = Math.sin(strafeAngle) * moveSpd * 0.72;
+    bot.aiIntention = isUnarmed ? 'Đấu quyền cước' : 'Đấu chiêu cận chiến';
 
-      if (bot.specialCooldown <= 0 && enemyDist < cfg.range + 65 && Math.random() < 0.04) {
-        bot.aiIntention = cfg.hyperArmorOnHeavy ? 'Gồng Bá Thể' : 'Tung tuyệt chiêu';
-        actions.startAttack(bot, 'special', angleToEnemy);
-      }
-      return;
-    }
-
-    if (enemyDist < idealDist * 0.65 && bot.classId === 'spear') {
-      bot.aiIntention = 'Giữ cự ly Trường Thương';
-      const kiteAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.45;
-      bot.vx = Math.cos(kiteAngle) * moveSpd * 0.85;
-      bot.vy = Math.sin(kiteAngle) * moveSpd * 0.85;
-    } else {
-      const strafeAngle = angleToEnemy + Math.PI * 0.5 * bot.aiStrafeDir;
-      bot.vx = Math.cos(strafeAngle) * moveSpd * 0.65;
-      bot.vy = Math.sin(strafeAngle) * moveSpd * 0.65;
-      bot.aiIntention = 'Đang nhử đòn';
-    }
-
-    const attackChance = 0.085 + bot.aiSkillLevel * 0.055;
-    if (Math.random() < attackChance) {
+    const attackChance = 0.12 + bot.aiSkillLevel * 0.065;
+    if (enemyDist <= effectiveRange + 24 && Math.random() < attackChance) {
       let kind: AttackKind = 'light';
-      if (bot.specialCooldown <= 0 && Math.random() < 0.28) {
+      if (!isUnarmed && bot.specialCooldown <= 0 && Math.random() < 0.3) {
         kind = 'special';
-        bot.aiIntention = cfg.hyperArmorOnHeavy ? 'Gồng Bá Thể Quét Ngang' : 'Tung tuyệt chiêu';
-      } else if (Math.random() < (cfg.hyperArmorOnHeavy ? 0.42 : 0.25)) {
+        bot.aiIntention = 'Tung tuyệt chiêu!';
+      } else if (Math.random() < 0.3) {
         kind = 'heavy';
-        bot.aiIntention = cfg.hyperArmorOnHeavy ? 'Gồng Bá Thể' : 'Tung đòn nặng';
-      } else {
-        bot.aiIntention = 'Tung liên hoàn kích';
+        bot.aiIntention = 'Tung đòn nặng!';
       }
       actions.startAttack(bot, kind, angleToEnemy);
     }
     return;
   }
 
-  // === PRIORITY 7B: 4-SECOND COMBAT AGGRO MEMORY (BUSH CHASE & BLIND SLASH!) ===
+  // === PRIORITY 7B: 4-SECOND COMBAT AGGRO MEMORY (BUSH CHASE!) ===
   if (bot.aggroMemoryTimer > 0 && bot.lastEnemyId !== null) {
     const remembered = world.fighters.find((f) => f.id === bot.lastEnemyId && f.alive);
     if (!remembered) {
@@ -469,44 +506,44 @@ export function updateBotAI(
       bot.facing = chaseAngle;
       bot.aiTargetId = bot.lastEnemyId;
 
-      const probeRange = cfg.isRanged ? 240 : cfg.range + 26;
+      const probeRange = effectiveIsRanged ? 250 : effectiveRange + 28;
       if (distToMem <= probeRange) {
         bot.vx = Math.cos(chaseAngle) * moveSpd * 0.55;
         bot.vy = Math.sin(chaseAngle) * moveSpd * 0.55;
         bot.aiIntention = 'Chém mò bụi cỏ!';
-        // Unleash AOE / Special / Heavy probe slash into the bush to flush enemy out
         const probeKind: AttackKind =
-          bot.specialCooldown <= 0
+          !isUnarmed && bot.specialCooldown <= 0
             ? 'special'
             : Math.random() < 0.65
             ? 'heavy'
             : 'light';
         actions.startAttack(bot, probeKind, chaseAngle);
         actions.onBushChase?.(bot);
-        if (distToMem < 26) {
-          // Reached last known spot & swept it; reduce remaining timer slightly
+        if (distToMem < 28) {
           bot.aggroMemoryTimer = Math.min(bot.aggroMemoryTimer, 900);
         }
         return;
       }
 
-      // Charge straight into the bush where the target vanished!
-      bot.vx = Math.cos(chaseAngle) * moveSpd * 1.04;
-      bot.vy = Math.sin(chaseAngle) * moveSpd * 1.04;
+      bot.vx = Math.cos(chaseAngle) * moveSpd * 1.05;
+      bot.vy = Math.sin(chaseAngle) * moveSpd * 1.05;
       bot.aiIntention = 'Truy đuổi bụi cỏ!';
-      if (distToMem > 150 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST + 15) {
+      if (distToMem > 160 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST + 15) {
         actions.triggerDash(bot, chaseAngle);
       }
       return;
     }
   }
 
-  // Roam toward safe zone
+  // Roam toward nearest safe zone (via bridges if needed)
   bot.aiTargetId = null;
-  const centerAngle = Math.atan2(world.stormCenterY - bot.y, world.stormCenterX - bot.x);
-  const roamAngle = distToCenter > world.stormRadius * 0.55 ? centerAngle : bot.aiWanderAngle;
+  const zone = getNearestSafeZone(bot.x, bot.y, world.stormZones);
+  const roamAngle =
+    zone && Math.hypot(bot.x - zone.x, bot.y - zone.y) > zone.radius * 0.52
+      ? steerWithBridges(bot.x, bot.y, zone.x, zone.y, world.bridges)
+      : bot.aiWanderAngle;
   bot.facing = roamAngle;
-  bot.vx = Math.cos(roamAngle) * moveSpd * 0.78;
-  bot.vy = Math.sin(roamAngle) * moveSpd * 0.78;
+  bot.vx = Math.cos(roamAngle) * moveSpd * 0.84;
+  bot.vy = Math.sin(roamAngle) * moveSpd * 0.84;
   bot.aiIntention = 'Tuần tra tìm địch';
 }

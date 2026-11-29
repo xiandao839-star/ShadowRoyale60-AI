@@ -10,6 +10,8 @@ export type CasterEventType =
   | 'match_start'
   | 'switch_focus'
   | 'loot_epic'
+  | 'weapon_swap'
+  | 'ambient_action'
   | 'multi_dodge'
   | 'clutch_parry'
   | 'bush_chase'
@@ -248,11 +250,15 @@ class ZeroLatencyNeuralCaster {
       name?: string;
       killer?: string;
       victim?: string;
+      opponent?: string;
       count?: number;
       ult?: string;
       phase?: number;
       className?: string;
       item?: string;
+      location?: string;
+      weaponName?: string;
+      intention?: string;
     }
   ): void {
     this.lastSpokenAt = 0;
@@ -265,19 +271,23 @@ class ZeroLatencyNeuralCaster {
       name?: string;
       killer?: string;
       victim?: string;
+      opponent?: string;
       count?: number;
       ult?: string;
       phase?: number;
       className?: string;
       item?: string;
+      location?: string;
+      weaponName?: string;
+      intention?: string;
     },
     force = false
   ): void {
     if (!this.subtitleEnabled && !this.voiceEnabled) return;
 
     const now = performance.now();
-    // Respect single-channel pacing: never overlap mid-sentence unless forced!
-    if (!force && (this.isPlayingAudio || now - this.lastSpokenAt < 5800)) return;
+    // Continuous live narration every 4.4 seconds unless interrupted!
+    if (!force && (this.isPlayingAudio || now - this.lastSpokenAt < 4400)) return;
 
     const line = this.pickLine(type, vars);
     if (!line) return;
@@ -285,13 +295,11 @@ class ZeroLatencyNeuralCaster {
     this.lastSpokenAt = now;
     const myToken = ++this.playToken;
 
-    // If voice is OFF, just show subtitle immediately
     if (!this.voiceEnabled) {
       this.emitSubtitle(line.tag, line.text);
       return;
     }
 
-    // Voice ON: wait for 100% MP3 Blob URL (0ms if preloaded!) BEFORE showing subtitle & playing!
     void this.playBufferedLine(line.tag, line.text, myToken, force);
   }
 
@@ -311,19 +319,14 @@ class ZeroLatencyNeuralCaster {
     token: number,
     interruptPrev: boolean
   ): Promise<void> {
-    // 1. Download 100% of MP3 (instant 0ms if already in preload cache!)
     const blobUrl = await this.fetchAudioBlobUrl(text);
-
-    // 2. If a newer priority event superseded us while fetching, abort silently
     if (token !== this.playToken || !this.voiceEnabled) return;
 
-    // 3. Smoothly fade out any previous line on the Single Audio Channel
     if (interruptPrev && this.currentAudio) {
       await this.fadeOutAndStop();
       if (token !== this.playToken || !this.voiceEnabled) return;
     }
 
-    // 4. Display subtitle and start buffered MP3 playback at the EXACT same moment!
     this.emitSubtitle(tag, text);
     if (!blobUrl) return;
 
@@ -355,11 +358,8 @@ class ZeroLatencyNeuralCaster {
     }
   }
 
-  private pickFromBank(
-    key: keyof typeof PRELOADED_BANK
-  ): PreloadedLine {
+  private pickFromBank(key: keyof typeof PRELOADED_BANK): PreloadedLine {
     const arr = PRELOADED_BANK[key];
-    // Prefer an already-cached phrase for guaranteed 0ms playback!
     const cached = arr.filter((item) => this.audioCache.has(item.text));
     const pool = cached.length > 0 ? cached : arr;
     return pool[Math.floor(Math.random() * pool.length)];
@@ -371,17 +371,24 @@ class ZeroLatencyNeuralCaster {
       name?: string;
       killer?: string;
       victim?: string;
+      opponent?: string;
       count?: number;
       ult?: string;
       phase?: number;
       className?: string;
       item?: string;
+      location?: string;
+      weaponName?: string;
+      intention?: string;
     }
   ): PreloadedLine | null {
     const name = vars.name ?? 'Cao thủ';
     const killer = vars.killer ?? 'Cao thủ';
     const victim = vars.victim ?? 'đối thủ';
+    const opp = vars.opponent;
     const cls = vars.className ?? 'Võ hiệp';
+    const loc = vars.location ?? 'trên chiến trường';
+    const wName = vars.weaponName ?? 'vũ khí mới';
     const count = vars.count ?? 2;
 
     switch (type) {
@@ -403,25 +410,41 @@ class ZeroLatencyNeuralCaster {
         return this.pickFromBank('loot_epic');
       case 'storm':
         return this.pickFromBank('storm');
+      case 'weapon_swap':
+        return {
+          tag: 'ĐỔI VŨ KHÍ',
+          text: `${name} vừa đổi chớp nhoáng sang ${wName} ngay ${loc} quá mượt mà!`,
+        };
+      case 'ambient_action':
+        if (opp) {
+          return {
+            tag: 'GIAO TRANH',
+            text: `${name} đang so chiêu cực gắt cùng ${opp} ngay ${loc}!`,
+          };
+        }
+        return {
+          tag: 'TƯỜNG THUẬT',
+          text: `${name} đang ${vars.intention?.toLowerCase() ?? 'di chuyển chiến thuật'} ${loc}!`,
+        };
       case 'switch_focus':
         return {
           tag: 'CHUYỂN GÓC NHÌN',
-          text: `Đang theo sát bước chân ${name} hệ phái ${cls} cực kỳ hứa hẹn!`,
+          text: `Đang theo sát ${name} hệ phái ${cls} đang có mặt ${loc}!`,
         };
       case 'kill_streak':
         return {
           tag: `CHUỖI ${count} MẠNG`,
-          text: `${killer} đang quá bay với ${count} mạng hạ gục liên tiếp không ai cản nổi!`,
+          text: `${killer} đang quá bay ${loc} với ${count} mạng hạ gục liên tiếp!`,
         };
       case 'followed_killed':
         return {
           tag: 'ĐỔI NGÔI',
-          text: `${victim} đã gục ngã chuyển ngay camera sang kẻ chiến thắng ${killer}!`,
+          text: `${victim} đã gục ngã ${loc} chuyển ngay camera sang ${killer}!`,
         };
       case 'winner':
         return {
           tag: 'TOP 1 VÕ LÂM',
-          text: `Chúc mừng ${name} lên ngôi vô địch Top 1 cực kỳ thuyết phục với ${count} mạng hạ gục!`,
+          text: `Chúc mừng ${name} vô địch Top 1 ${loc} với ${count} mạng hạ gục cực cháy!`,
         };
       default:
         return null;
