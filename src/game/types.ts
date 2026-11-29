@@ -258,6 +258,21 @@ export interface SkillScrollDrop {
   pulsePhase: number;
 }
 
+export interface LootDrop {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'weapon' | 'armor' | 'scroll' | 'potion' | 'boots' | 'gem';
+  rarity: RarityId;
+  weaponClass?: FighterClassId;
+  ultimateId?: UltimateId;
+  label: string;
+  picked: boolean;
+  magnetTargetId: number | null;
+  spawnLockTimer: number;
+  pulsePhase: number;
+}
+
 export interface Projectile {
   id: number;
   ownerId: number;

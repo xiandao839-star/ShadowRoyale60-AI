@@ -11,6 +11,7 @@ import {
   Bush,
   Fighter,
   LootChest,
+  LootDrop,
   Projectile,
   SkillScrollDrop,
   StormZone,
@@ -20,6 +21,7 @@ import { getNearestBridge } from './worldBuilder3d';
 export interface AIWorldView {
   fighters: Fighter[];
   chests: LootChest[];
+  lootDrops: LootDrop[];
   scrolls: SkillScrollDrop[];
   projectiles: Projectile[];
   bushes: Bush[];
@@ -149,10 +151,11 @@ export function updateBotAI(
     bot.aiWanderAngle += (Math.random() - 0.5) * 1.1;
   }
 
-  const PEACE_LOOT_PHASE = world.matchTimeSec < 45;
+  const combatReady = weaponCount >= 2;
+  const ignoreEnemies = !combatReady;
 
-  // === PRIORITY 0: REACTIVE PROJECTILE PARRY ===
-  if (!PEACE_LOOT_PHASE && bot.parryCooldown <= 0 && !isUnarmed) {
+  // === PRIORITY 0: REACTIVE PROJECTILE PARRY (Only when Combat Ready!) ===
+  if (!ignoreEnemies && bot.parryCooldown <= 0) {
     for (let i = 0; i < world.projectiles.length; i++) {
       const p = world.projectiles[i];
       if (p.ownerId === bot.id) continue;
@@ -171,28 +174,30 @@ export function updateBotAI(
     }
   }
 
-  // Find nearest visible enemy
+  // Find nearest visible enemy (completely skipped when ignoreEnemies = true!)
   let nearestEnemy: Fighter | null = null;
   let nearestEnemyDistSq = 860 * 860;
 
-  for (let i = 0; i < world.fighters.length; i++) {
-    const other = world.fighters[i];
-    if (!other.alive || other.id === bot.id) continue;
+  if (!ignoreEnemies) {
+    for (let i = 0; i < world.fighters.length; i++) {
+      const other = world.fighters[i];
+      if (!other.alive || other.id === bot.id) continue;
 
-    const d2 = distSq(bot.x, bot.y, other.x, other.y);
-    if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 175 * 175) {
-      continue;
-    }
-    if (d2 < nearestEnemyDistSq) {
-      nearestEnemyDistSq = d2;
-      nearestEnemy = other;
+      const d2 = distSq(bot.x, bot.y, other.x, other.y);
+      if (other.inBush && CLASS_CONFIGS[other.classId].stealthInBush && !other.attack && d2 > 175 * 175) {
+        continue;
+      }
+      if (d2 < nearestEnemyDistSq) {
+        nearestEnemyDistSq = d2;
+        nearestEnemy = other;
+      }
     }
   }
 
   const enemyDist = nearestEnemy ? Math.sqrt(nearestEnemyDistSq) : Infinity;
 
   // Refresh 4-second Combat Aggro Memory whenever a visible enemy is locked on
-  if (nearestEnemy && !PEACE_LOOT_PHASE) {
+  if (nearestEnemy) {
     bot.lastEnemyId = nearestEnemy.id;
     bot.lastEnemyX = nearestEnemy.x;
     bot.lastEnemyY = nearestEnemy.y;
@@ -201,7 +206,7 @@ export function updateBotAI(
 
   // === PRIORITY 1: REACTIVE MELEE DEFENSE (PARRY / DASH) ===
   if (
-    !PEACE_LOOT_PHASE &&
+    !ignoreEnemies &&
     nearestEnemy &&
     nearestEnemy.attack &&
     nearestEnemy.attack.phase === 'startup' &&
@@ -256,45 +261,33 @@ export function updateBotAI(
     }
   }
 
-  // === PRIORITY 3: 45-SECOND PEACE LOOT PHASE (NO FIGHTING, PURE LOOTING!) ===
-  if (PEACE_LOOT_PHASE || isUnarmed) {
-    if (isUnarmed && nearestEnemy && enemyDist < 240) {
-      const awayAngle = Math.atan2(bot.y - nearestEnemy.y, bot.x - nearestEnemy.x);
-      bot.facing = awayAngle;
-      bot.vx = Math.cos(awayAngle) * moveSpd;
-      bot.vy = Math.sin(awayAngle) * moveSpd;
-      bot.aiIntention = 'Tay trắng chạy tìm rương!';
-      if (bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
-        actions.triggerDash(bot, awayAngle);
+  // === PRIORITY 3: GEAR-DRIVEN LOOT RUSH (Smoothly sprint to drops/chests until 2 weapons!) ===
+  if (ignoreEnemies) {
+    bot.aiTargetId = null;
+    // 1. Check nearby floating 3D LootDrops first (especially weapons!)
+    let bestDrop: LootDrop | null = null;
+    let bestDropD2 = 1400 * 1400;
+    for (let i = 0; i < world.lootDrops.length; i++) {
+      const ld = world.lootDrops[i];
+      if (ld.picked || ld.spawnLockTimer > 0) continue;
+      const d2 = distSq(bot.x, bot.y, ld.x, ld.y);
+      if (d2 < bestDropD2) {
+        bestDropD2 = d2;
+        bestDrop = ld;
       }
+    }
+    if (bestDrop) {
+      const angle = steerWithBridges(bot.x, bot.y, bestDrop.x, bestDrop.y, world.bridges);
+      bot.facing = angle;
+      bot.vx = Math.cos(angle) * moveSpd * 1.06;
+      bot.vy = Math.sin(angle) * moveSpd * 1.06;
+      bot.aiIntention = `Nhặt ${bestDrop.label}`;
       return;
     }
 
-    // Prioritize Skill Scrolls if none yet, or unopened chests
-    if (!bot.ultimateId && weaponCount >= 1) {
-      let bestScroll: SkillScrollDrop | null = null;
-      let bestScrollD2 = 1600 * 1600;
-      for (let i = 0; i < world.scrolls.length; i++) {
-        const sc = world.scrolls[i];
-        if (sc.picked) continue;
-        const sd2 = distSq(bot.x, bot.y, sc.x, sc.y);
-        if (sd2 < bestScrollD2) {
-          bestScrollD2 = sd2;
-          bestScroll = sc;
-        }
-      }
-      if (bestScroll) {
-        const angle = steerWithBridges(bot.x, bot.y, bestScroll.x, bestScroll.y, world.bridges);
-        bot.facing = angle;
-        bot.vx = Math.cos(angle) * moveSpd;
-        bot.vy = Math.sin(angle) * moveSpd;
-        bot.aiIntention = 'Chạy đi nhặt Bí Kíp';
-        return;
-      }
-    }
-
+    // 2. Otherwise sprint smoothly to the nearest unopened chest!
     let bestChest: LootChest | null = null;
-    let bestChestD2 = 3200 * 3200;
+    let bestChestD2 = 4500 * 4500;
     for (let i = 0; i < world.chests.length; i++) {
       const c = world.chests[i];
       if (c.opened) continue;
@@ -308,17 +301,9 @@ export function updateBotAI(
     if (bestChest) {
       const angle = steerWithBridges(bot.x, bot.y, bestChest.x, bestChest.y, world.bridges);
       bot.facing = angle;
-      bot.vx = Math.cos(angle) * moveSpd;
-      bot.vy = Math.sin(angle) * moveSpd;
-      bot.aiIntention = isUnarmed ? 'Tay trắng tìm rương' : 'Đang lục rương & Giáp';
-      return;
-    }
-
-    if (PEACE_LOOT_PHASE) {
-      bot.facing = bot.aiWanderAngle;
-      bot.vx = Math.cos(bot.aiWanderAngle) * moveSpd * 0.85;
-      bot.vy = Math.sin(bot.aiWanderAngle) * moveSpd * 0.85;
-      bot.aiIntention = 'Đi loot đồ đầu trận';
+      bot.vx = Math.cos(angle) * moveSpd * 1.04;
+      bot.vy = Math.sin(angle) * moveSpd * 1.04;
+      bot.aiIntention = isUnarmed ? 'Cắm đầu chạy tìm rương' : 'Tìm đủ cặp 2 vũ khí';
       return;
     }
   }

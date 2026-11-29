@@ -135,12 +135,23 @@ const GEO = {
   fanBlade: new THREE.CylinderGeometry(20, 2.5, 2.0, 9, 1, false, -0.78, 1.56),
 };
 
+const OUTLINE_MAT = new THREE.MeshBasicMaterial({
+  color: 0x050811,
+  side: THREE.BackSide,
+});
+
+function addOutline(mesh: THREE.Mesh, scale = 1.11): void {
+  const out = new THREE.Mesh(mesh.geometry, OUTLINE_MAT);
+  out.scale.setScalar(scale);
+  mesh.add(out);
+}
+
 export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const cfg = CLASS_CONFIGS[classId];
   const elemColor = ELEMENTAL_GLOW[classId];
 
   const root = new THREE.Group();
-  root.scale.setScalar(1.62); // Heroic MOBA / Naraka scale!
+  root.scale.setScalar(2.05); // 1.8x Bold Heroic MOBA Scale!
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
@@ -173,7 +184,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const elemAuraMat = new THREE.MeshBasicMaterial({
     color: elemColor,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.95,
   });
 
   const skinMat = new THREE.MeshStandardMaterial({
@@ -202,6 +213,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     const boot = new THREE.Mesh(GEO.legBoot, armorMat);
     boot.position.set(0, -11.5, 0.8);
     boot.castShadow = true;
+    addOutline(boot, 1.13);
     hip.add(boot);
 
     bodyGroup.add(hip);
@@ -219,7 +231,6 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   belt.position.y = 16.5;
   bodyGroup.add(belt);
 
-  // Front & back martial waist tassets
   const frontTasset = new THREE.Mesh(GEO.tasset, bodyMat);
   frontTasset.position.set(0, 12.5, 5.2);
   frontTasset.rotation.x = -0.18;
@@ -229,9 +240,9 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   chest.position.y = 25.5;
   chest.scale.set(1.12, 1, 0.78);
   chest.castShadow = true;
+  addOutline(chest, 1.11);
   bodyGroup.add(chest);
 
-  // Glowing Elemental Chest Crest
   const crestCore = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), elemAuraMat);
   crestCore.position.set(0, 26.5, 7.2);
   bodyGroup.add(crestCore);
@@ -241,12 +252,14 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   pauldronL.position.set(-11.5, 31.5, 0);
   pauldronL.rotation.z = 0.82;
   pauldronL.castShadow = true;
+  addOutline(pauldronL, 1.14);
   bodyGroup.add(pauldronL);
 
   const pauldronR = new THREE.Mesh(GEO.pauldronSpike, armorMat);
   pauldronR.position.set(11.5, 31.5, 0);
   pauldronR.rotation.z = -0.82;
   pauldronR.castShadow = true;
+  addOutline(pauldronR, 1.14);
   bodyGroup.add(pauldronR);
 
   // === 4. FLOWING DYNAMIC CAPE ===
@@ -504,6 +517,7 @@ function buildWeaponGroup3D(
     const blade = new THREE.Mesh(GEO.swordBlade, weaponMat);
     blade.position.set(11, 0, 9);
     blade.castShadow = true;
+    addOutline(blade, 1.12);
     grp.add(blade);
     const core = new THREE.Mesh(GEO.swordCore, elemAuraMat);
     core.position.set(11, 0.3, 10);
@@ -512,10 +526,12 @@ function buildWeaponGroup3D(
     const bladeR = new THREE.Mesh(GEO.daggerBlade, weaponMat);
     bladeR.position.set(12, 0, 6);
     bladeR.rotation.y = 0.18;
+    addOutline(bladeR, 1.14);
     grp.add(bladeR);
     const bladeL = new THREE.Mesh(GEO.daggerBlade, weaponMat);
     bladeL.position.set(-12, 0, 6);
     bladeL.rotation.y = -0.18;
+    addOutline(bladeL, 1.14);
     grp.add(bladeL);
   } else if (wClass === 'greatsword') {
     const guard = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, 5), goldMat);
@@ -524,6 +540,7 @@ function buildWeaponGroup3D(
     const blade = new THREE.Mesh(GEO.greatswordBlade, weaponMat);
     blade.position.set(13, 2, 8);
     blade.castShadow = true;
+    addOutline(blade, 1.1);
     grp.add(blade);
     const flameCore = new THREE.Mesh(GEO.greatswordCore, elemAuraMat);
     flameCore.position.set(13, 2.5, 10);
@@ -535,6 +552,7 @@ function buildWeaponGroup3D(
     grp.add(shaft);
     const tip = new THREE.Mesh(GEO.spearTip, weaponMat);
     tip.position.set(12, 0, 52);
+    addOutline(tip, 1.14);
     grp.add(tip);
     const coil = new THREE.Mesh(new THREE.TorusGeometry(4.2, 1.1, 6, 12), elemAuraMat);
     coil.position.set(12, 0, 51);
@@ -544,6 +562,7 @@ function buildWeaponGroup3D(
     bow.rotation.x = Math.PI / 2;
     bow.rotation.z = -Math.PI * 0.48;
     bow.position.set(11, 3, 12);
+    addOutline(bow, 1.12);
     grp.add(bow);
     const energyArrow = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 34, 5), elemAuraMat);
     energyArrow.rotation.x = Math.PI / 2;
@@ -553,6 +572,7 @@ function buildWeaponGroup3D(
     const fan = new THREE.Mesh(GEO.fanBlade, weaponMat);
     fan.position.set(12, 1, 14);
     fan.rotation.y = Math.PI / 2;
+    addOutline(fan, 1.12);
     grp.add(fan);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(19.5, 1.2, 6, 12, 1.56), elemAuraMat);
     rim.rotation.x = Math.PI / 2;
@@ -560,6 +580,94 @@ function buildWeaponGroup3D(
     grp.add(rim);
   }
   return grp;
+}
+
+/**
+ * Large, bright, spinning 3D Loot Drop Mesh with Ground Rune Circle & Vertical Loot Beam!
+ */
+export function buildLootDropMesh3D(
+  kind: 'weapon' | 'armor' | 'scroll' | 'potion' | 'boots' | 'gem',
+  rarityColor: number,
+  weaponClass?: FighterClassId
+): THREE.Group {
+  const root = new THREE.Group();
+
+  // 1. Glowing Ground Rune Circle
+  const rune = new THREE.Mesh(
+    new THREE.PlaneGeometry(66, 66),
+    new THREE.MeshBasicMaterial({
+      map: RUNE_TEX,
+      color: rarityColor,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  rune.rotation.x = -Math.PI / 2;
+  rune.position.y = 1.6;
+  root.add(rune);
+
+  // 2. Tall Vertical Loot Beam
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(7, 15, 230, 10, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: rarityColor,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  beam.position.y = 115;
+  root.add(beam);
+
+  // 3. Large Spinning 3D Item Model floating at y = 32
+  const itemHolder = new THREE.Group();
+  itemHolder.position.y = 32;
+  itemHolder.name = 'itemSpin';
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: rarityColor,
+    emissive: rarityColor,
+    emissiveIntensity: 0.65,
+    roughness: 0.2,
+    metalness: 0.75,
+  });
+
+  if (kind === 'weapon') {
+    const blade = new THREE.Mesh(
+      weaponClass === 'greatsword' ? GEO.greatswordBlade : GEO.swordBlade,
+      mat
+    );
+    blade.rotation.x = -0.5;
+    blade.scale.setScalar(1.35);
+    addOutline(blade, 1.12);
+    itemHolder.add(blade);
+  } else if (kind === 'armor') {
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(16, 12, 8, 6), mat);
+    shield.rotation.x = Math.PI / 2;
+    addOutline(shield, 1.12);
+    itemHolder.add(shield);
+  } else if (kind === 'scroll') {
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 30, 10), mat);
+    roll.rotation.z = Math.PI / 2;
+    addOutline(roll, 1.12);
+    itemHolder.add(roll);
+  } else if (kind === 'potion') {
+    const flask = new THREE.Mesh(new THREE.OctahedronGeometry(13, 1), mat);
+    flask.scale.set(0.9, 1.35, 0.9);
+    addOutline(flask, 1.12);
+    itemHolder.add(flask);
+  } else {
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(14, 0), mat);
+    addOutline(gem, 1.12);
+    itemHolder.add(gem);
+  }
+
+  root.add(itemHolder);
+  return root;
 }
 
 /**
