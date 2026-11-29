@@ -4,17 +4,25 @@
   html,
   body,
   #root {
-    width: 100%;
-    height: 100%;
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
     margin: 0;
     padding: 0;
-    background-color: #070a12;
+    background-color: #070b14;
     color: #f1f5f9;
     overflow: hidden;
+    touch-action: none;
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
 
 canvas {
-  display: block;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  display: block !important;
+  margin: 0 !important;
 }

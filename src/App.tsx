@@ -15,9 +15,17 @@ import {
   Maximize,
   ChevronDown,
   ChevronUp,
+  ZoomIn,
+  ZoomOut,
+  Sparkles,
 } from 'lucide-react';
 import { ArenaScene } from './game/ArenaScene';
-import { CLASS_CONFIGS, MAP_SIZE, RARITY_CONFIGS } from './game/constants';
+import {
+  CLASS_CONFIGS,
+  MAP_SIZE,
+  RARITY_CONFIGS,
+  ULTIMATE_CONFIGS,
+} from './game/constants';
 import { HudSnapshot } from './game/types';
 import { soundFX } from './game/sound';
 
@@ -29,34 +37,76 @@ function formatTime(sec: number): string {
 
 export function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const gameRef = useRef<Phaser.Game | null>(null);
   const sceneRef = useRef<ArenaScene | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
 
-  // Top Kills is COLLAPSED by default to keep 85%+ of screen clear!
   const [showTopKills, setShowTopKills] = useState(false);
-
-  // Portrait orientation guard on mobile/tablet
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [dismissPortraitWarn, setDismissPortraitWarn] = useState(false);
+  const autoFullscreenDoneRef = useRef(false);
 
-  // Virtual Joystick visual knob state (only active in Player Mode)
+  // Pinch Zoom tracking
+  const pinchDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(0.92);
+
+  // Virtual Joystick (Player Mode only)
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const joyTouchIdRef = useRef<number | null>(null);
 
+  const requestLandscapeFullscreen = async () => {
+    try {
+      const el = document.documentElement;
+      if (el.requestFullscreen && !document.fullscreenElement) {
+        await el.requestFullscreen();
+      }
+      const orient = screen.orientation as unknown as {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape');
+      }
+    } catch {
+      // Ignore if browser restricts fullscreen/orientation lock
+    }
+    setDismissPortraitWarn(true);
+  };
+
   useEffect(() => {
-    const checkOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 920;
+    const handleResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const portrait = h > w && w < 920;
       setIsPortraitMobile(portrait);
       if (!portrait) setDismissPortraitWarn(false);
+
+      if (gameRef.current) {
+        gameRef.current.scale.resize(w, h);
+      }
     };
-    checkOrientation();
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
+
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', () => {
+      setTimeout(handleResize, 120);
+      setTimeout(handleResize, 350);
+    });
+
+    // Auto-trigger Fullscreen on first user touch on mobile
+    const handleFirstTouch = () => {
+      if (autoFullscreenDoneRef.current) return;
+      autoFullscreenDoneRef.current = true;
+      if ('ontouchstart' in window && !document.fullscreenElement) {
+        requestLandscapeFullscreen().catch(() => {});
+      }
+    };
+    window.addEventListener('touchstart', handleFirstTouch, { once: true, passive: true });
+
     return () => {
-      window.removeEventListener('resize', checkOrientation);
-      window.removeEventListener('orientationchange', checkOrientation);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('touchstart', handleFirstTouch);
     };
   }, []);
 
@@ -77,7 +127,8 @@ export function App() {
       backgroundColor: '#070b14',
       scale: {
         mode: Phaser.Scale.RESIZE,
-        autoCenter: Phaser.Scale.CENTER_BOTH,
+        width: window.innerWidth,
+        height: window.innerHeight,
       },
       fps: {
         target: 60,
@@ -85,29 +136,37 @@ export function App() {
       },
       scene: [scene],
     });
+    gameRef.current = game;
 
     return () => {
       game.destroy(true);
+      gameRef.current = null;
       sceneRef.current = null;
     };
   }, []);
 
-  const requestLandscapeFullscreen = async () => {
-    try {
-      const el = document.documentElement;
-      if (el.requestFullscreen && !document.fullscreenElement) {
-        await el.requestFullscreen();
-      }
-      const orient = screen.orientation as unknown as {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orient && typeof orient.lock === 'function') {
-        await orient.lock('landscape');
-      }
-    } catch {
-      // Fallback if browser blocks orientation lock (e.g. iOS Safari)
+  // 2-Finger Pinch-to-Zoom on Canvas
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchDistRef.current = Math.hypot(dx, dy);
+      pinchStartZoomRef.current = hud?.zoom ?? 0.92;
     }
-    setDismissPortraitWarn(true);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchDistRef.current && sceneRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const curDist = Math.hypot(dx, dy);
+      const scale = curDist / Math.max(10, pinchDistRef.current);
+      sceneRef.current.setZoomAbsolute(pinchStartZoomRef.current * scale);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchDistRef.current = null;
   };
 
   const toggleMute = () => {
@@ -124,7 +183,7 @@ export function App() {
     sceneRef.current.jumpCameraToWorld(nx * MAP_SIZE, ny * MAP_SIZE);
   };
 
-  // === VIRTUAL JOYSTICK HANDLERS (PLAYER MODE ONLY) ===
+  // Virtual Joystick Handlers
   const updateJoystickFromClient = (clientX: number, clientY: number) => {
     if (!joyBaseRef.current || !sceneRef.current) return;
     const rect = joyBaseRef.current.getBoundingClientRect();
@@ -168,12 +227,18 @@ export function App() {
   const focusedClass = focused ? CLASS_CONFIGS[focused.classId] : null;
   const focusedWeaponRarity = focused ? RARITY_CONFIGS[focused.weaponRarity] : null;
   const focusedArmorRarity = focused ? RARITY_CONFIGS[focused.armorRarity] : null;
+  const focusedUlt = focused?.ultimateId ? ULTIMATE_CONFIGS[focused.ultimateId] : null;
   const isPlayerMode = hud?.cameraMode === 'player';
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#070b14] select-none">
-      {/* Phaser 3 Canvas */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+    <div
+      className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#070b14] select-none"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+    >
+      {/* True 100% Fullscreen Phaser 3 Canvas */}
+      <div ref={mountRef} className="fixed inset-0 w-screen h-screen" />
 
       {/* === PORTRAIT ORIENTATION GUARD OVERLAY (MOBILE) === */}
       {isPortraitMobile && !dismissPortraitWarn && (
@@ -185,7 +250,7 @@ export function App() {
             Xoay Ngang Điện Thoại (Landscape)
           </h2>
           <p className="mt-1.5 max-w-xs text-xs text-slate-400 leading-relaxed">
-            ShadowRoyale 60 AI tối ưu cho màn hình ngang để hiển thị trọn vẹn đấu trường võ hiệp 4000×4000px và các pha Parry/Combo mượt mà nhất.
+            ShadowRoyale 60 AI v3 tối ưu màn hình ngang tràn viền 100% cho đấu trường 6 hệ phái & Bí Kíp Tuyệt Kỹ.
           </p>
           <button
             type="button"
@@ -208,7 +273,6 @@ export function App() {
       {/* === TOP-LEFT: CIRCULAR MINIMAP + ALIVE COUNTER === */}
       {hud && (
         <div className="pointer-events-none fixed top-2 left-2 z-20 flex items-start gap-2">
-          {/* Compact Circular Minimap (tap any hotspot to jump camera!) */}
           <div
             onClick={handleMinimapClick}
             title="Chạm vào điểm nóng giao tranh để lia camera tới xem ngay"
@@ -219,8 +283,7 @@ export function App() {
             <div className="pointer-events-none absolute -bottom-2 -right-2 h-1/2 w-1/2 rounded-full bg-emerald-900/35" />
             <div className="pointer-events-none absolute top-1 right-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
             <div className="pointer-events-none absolute bottom-1 left-1 h-1/3 w-1/3 rounded-full bg-sky-700/30" />
-            {/* Central Ancient Stone Arena */}
-            <div className="pointer-events-none absolute left-1/2 top-1/2 h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-500/35 bg-slate-800/45" />
+            <div className="pointer-events-none absolute left-1/2 top-1/2 h-[38%] w-[38%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-500/40 bg-slate-800/45" />
 
             {/* Moving Storm Circle */}
             <div
@@ -233,7 +296,6 @@ export function App() {
                 transform: 'translate(-50%, -50%)',
               }}
             />
-            {/* Next Storm Target Eye */}
             <div
               className="pointer-events-none absolute rounded-full border border-dashed border-amber-300/50"
               style={{
@@ -245,7 +307,6 @@ export function App() {
               }}
             />
 
-            {/* Live Bot Dots */}
             {hud.minimapDots.map((dot, idx) => (
               <div
                 key={idx}
@@ -288,10 +349,9 @@ export function App() {
         </div>
       )}
 
-      {/* === TOP-RIGHT: SLIM TOOLBAR + COLLAPSED TOP KILLS + SUBTLE 2-LINE KILL FEED === */}
+      {/* === TOP-RIGHT: SLIM TOOLBAR + ZOOM +/- + COLLAPSED TOP KILLS + 2-LINE KILL FEED === */}
       {hud && (
         <div className="pointer-events-none fixed top-2 right-2 z-20 flex flex-col items-end gap-1.5">
-          {/* Single Slim Control Strip */}
           <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-800/80 bg-slate-950/75 p-1 backdrop-blur-md shadow-lg">
             {/* Auto Action Cam */}
             <button
@@ -317,6 +377,26 @@ export function App() {
             >
               <SkipForward className="h-3.5 w-3.5 text-sky-400" />
             </button>
+
+            {/* Zoom - / + */}
+            <div className="flex items-center rounded-lg bg-slate-900/90 p-0.5">
+              <button
+                type="button"
+                onClick={() => sceneRef.current?.adjustZoom(-0.14)}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white active:scale-90"
+                title="Thu nhỏ camera"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => sceneRef.current?.adjustZoom(0.14)}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-800 hover:text-white active:scale-90"
+                title="Phóng to camera"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
             {/* Speed 1x / 2x / 4x */}
             <div className="flex items-center rounded-lg bg-slate-900/90 p-0.5">
@@ -417,7 +497,7 @@ export function App() {
             </button>
           </div>
 
-          {/* Dropdown TOP KILLS (ONLY visible when user clicks Top button) */}
+          {/* Dropdown TOP KILLS */}
           {showTopKills && (
             <div className="pointer-events-auto w-48 rounded-xl border border-slate-800/90 bg-slate-950/90 p-2 backdrop-blur-md shadow-2xl">
               <div className="mb-1 flex items-center justify-between border-b border-slate-800 pb-1 text-[10px] font-black text-amber-400">
@@ -460,7 +540,7 @@ export function App() {
             </div>
           )}
 
-          {/* Subtle Transparent 2-Line Kill Feed (NO heavy black box) */}
+          {/* Subtle Transparent 2-Line Kill Feed */}
           {!showTopKills && hud.killFeed.length > 0 && (
             <div className="flex flex-col items-end gap-0.5 pr-1">
               {hud.killFeed.slice(0, 2).map((item) => (
@@ -484,10 +564,9 @@ export function App() {
         </div>
       )}
 
-      {/* === PLAYER MODE ONLY: VIRTUAL JOYSTICK (LEFT) & SKILL BUTTONS (RIGHT) === */}
+      {/* === PLAYER MODE ONLY: VIRTUAL JOYSTICK & SKILL BUTTONS === */}
       {isPlayerMode && focused && focusedClass && (
         <>
-          {/* Left: Touch Virtual Joystick */}
           <div className="fixed bottom-16 left-4 z-30">
             <div
               ref={joyBaseRef}
@@ -499,17 +578,30 @@ export function App() {
             >
               <div
                 className="h-11 w-11 rounded-full bg-sky-400/80 border-2 border-white/70 shadow-lg"
-                style={{
-                  transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
-                }}
+                style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
               />
             </div>
           </div>
 
-          {/* Right: Touch / Click Action Skill Pad */}
           <div className="fixed bottom-16 right-4 z-30 flex flex-col items-end gap-2">
-            {/* Top row: Escape Q, Heal R, Parry E */}
+            {/* Top row: Ultimate (if learned!), Escape Q, Heal R, Parry E */}
             <div className="flex items-center gap-2">
+              {focusedUlt && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    sceneRef.current?.playerAction('ultimate');
+                  }}
+                  disabled={focused.ultimateCd > 0.1}
+                  className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-yellow-400 bg-yellow-500/30 text-[8px] font-black text-yellow-200 shadow-lg active:scale-90 disabled:opacity-40 backdrop-blur-sm"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>
+                    {focused.ultimateCd > 0.1 ? `${focused.ultimateCd.toFixed(0)}s` : 'CUỐI (U)'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => {
@@ -604,17 +696,17 @@ export function App() {
         </>
       )}
 
-      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR === */}
+      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR (WITH ULTIMATE BADGE) === */}
       {focused && focusedClass && focusedWeaponRarity && focusedArmorRarity && (
-        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-2xl">
-          <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md shadow-xl">
-            {/* Name + Class + Status */}
+        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-3xl">
+          <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md shadow-xl">
+            {/* Name + Class + Ultimate Scroll Badge */}
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className="h-2.5 w-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: focusedClass.hex }}
               />
-              <span className="text-xs font-black text-white truncate max-w-[95px]">
+              <span className="text-xs font-black text-white truncate max-w-[92px]">
                 {focused.name}
               </span>
               <span
@@ -626,6 +718,19 @@ export function App() {
               >
                 {focusedClass.name}
               </span>
+              {focusedUlt && (
+                <span
+                  className="flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9px] font-black border shrink-0"
+                  style={{
+                    color: focusedUlt.hex,
+                    borderColor: `${focusedUlt.hex}66`,
+                    backgroundColor: `${focusedUlt.hex}22`,
+                  }}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {focusedUlt.name}
+                </span>
+              )}
               {focused.corroded && (
                 <span className="rounded bg-rose-500/25 border border-rose-500/50 px-1 text-[9px] font-black text-rose-300 shrink-0">
                   ĂN MÒN
@@ -634,7 +739,7 @@ export function App() {
             </div>
 
             {/* Compact HP / Armor / Stamina Strip */}
-            <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[230px]">
+            <div className="flex items-center gap-2 flex-1 min-w-[130px] max-w-[220px]">
               <div className="flex-1 space-y-1">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800 relative">
                   <div

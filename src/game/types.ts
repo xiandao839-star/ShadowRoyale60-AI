@@ -1,6 +1,14 @@
-export type FighterClassId = 'sword' | 'assassin' | 'greatsword' | 'spear';
+export type FighterClassId =
+  | 'sword'
+  | 'assassin'
+  | 'greatsword'
+  | 'spear'
+  | 'archer'
+  | 'tangmen';
 
 export type RarityId = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type UltimateId = 'van_kiem' | 'loi_dinh' | 'kim_chung' | 'bao_tien';
 
 export type AttackKind = 'light' | 'heavy' | 'special';
 
@@ -15,10 +23,21 @@ export interface SkillMeta {
   cooldown: number;
 }
 
+export interface UltimateConfig {
+  id: UltimateId;
+  name: string;
+  shortName: string;
+  color: number;
+  hex: string;
+  cooldownMs: number;
+  desc: string;
+}
+
 export interface ClassConfig {
   id: FighterClassId;
   name: string;
   weaponName: string;
+  isRanged: boolean;
   color: number;
   hex: string;
   accentHex: string;
@@ -73,7 +92,8 @@ export interface ActiveAttack {
   hitIds: Set<number>;
   knockUp?: boolean;
   pierceArmor?: boolean;
-  swingDir: number; // 1 or -1 for alternating slash arcs
+  swingDir: number;
+  fired?: boolean;
 }
 
 export interface Fighter {
@@ -100,6 +120,12 @@ export interface Fighter {
   parries: number;
   damageDealt: number;
 
+  // Ultimate Scroll system
+  ultimateId: UltimateId | null;
+  ultimateCooldown: number;
+  invulnerableTimer: number; // Hộ Thể Kim Chung 2.5s
+  poisonSlowTimer: number; // Đường Môn poison slow
+
   // Combat & Environment states
   attack: ActiveAttack | null;
   comboStep: number;
@@ -116,7 +142,7 @@ export interface Fighter {
   healTimer: number;
   inBush: boolean;
   inWater: boolean;
-  corroded: boolean; // Outside Storm Ring: blocks natural/potion heal!
+  corroded: boolean;
   waterRippleTimer: number;
   stealthAlpha: number;
   hitFlashTimer: number;
@@ -159,14 +185,77 @@ export interface WaterPool {
   angle: number;
 }
 
+export interface Campfire {
+  x: number;
+  y: number;
+  phase: number;
+}
+
 export interface LootChest {
   id: number;
   x: number;
   y: number;
   rarity: RarityId;
   opened: boolean;
-  lootKind: 'weapon' | 'armor' | 'potion';
+  lootKind: 'weapon' | 'armor' | 'potion' | 'scroll';
   pulsePhase: number;
+}
+
+export interface SkillScrollDrop {
+  id: number;
+  x: number;
+  y: number;
+  ultimateId: UltimateId;
+  picked: boolean;
+  pulsePhase: number;
+}
+
+export interface Projectile {
+  id: number;
+  ownerId: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  damage: number;
+  color: number;
+  kind: 'arrow' | 'shuriken' | 'ult_arrow';
+  pierce: boolean;
+  poison: boolean;
+  life: number;
+  reflected: boolean;
+  hitIds: Set<number>;
+}
+
+export interface ExplosiveTrap {
+  id: number;
+  ownerId: number;
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  life: number;
+  armedTimer: number;
+}
+
+export interface SkySwordFX {
+  x: number;
+  y: number;
+  ownerId: number;
+  delay: number;
+  struck: boolean;
+  life: number;
+  damage: number;
+}
+
+export interface LightningArcFX {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface SlashEffect {
@@ -225,6 +314,8 @@ export interface FocusedFighterSnapshot {
   staggered: boolean;
   inBush: boolean;
   corroded: boolean;
+  ultimateId: UltimateId | null;
+  ultimateCd: number;
   specialCd: number;
   specialMaxCd: number;
   escapeCd: number;
@@ -256,6 +347,7 @@ export interface HudSnapshot {
   matchTimeSec: number;
   speedMultiplier: 1 | 2 | 4;
   cameraMode: CameraMode;
+  zoom: number;
   topKills: Array<{
     id: number;
     name: string;
