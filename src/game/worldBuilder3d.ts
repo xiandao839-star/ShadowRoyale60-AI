@@ -517,27 +517,61 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
+  // Procedural High-Res Bump & Micro-Detail Texture (snow crystals, grass tufts, dune ripples!)
+  const detailC = document.createElement('canvas');
+  detailC.width = 512;
+  detailC.height = 512;
+  const dctx = detailC.getContext('2d')!;
+  dctx.fillStyle = '#c8c8c8';
+  dctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 3200; i++) {
+    const dx = (i * 197 + 29) % 512;
+    const dy = (i * 353 + 71) % 512;
+    dctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(65,65,65,0.24)';
+    dctx.beginPath();
+    dctx.arc(dx, dy, 2 + (i % 5), 0, Math.PI * 2);
+    dctx.fill();
+  }
+  dctx.strokeStyle = 'rgba(90,90,90,0.22)';
+  dctx.lineWidth = 2;
+  for (let y = 16; y < 512; y += 32) {
+    dctx.beginPath();
+    dctx.moveTo(0, y);
+    dctx.bezierCurveTo(170, y - 10, 340, y + 10, 512, y);
+    dctx.stroke();
+  }
+  const detailTex = new THREE.CanvasTexture(detailC);
+  detailTex.wrapS = THREE.RepeatWrapping;
+  detailTex.wrapT = THREE.RepeatWrapping;
+  detailTex.repeat.set(34, 34);
+  detailTex.anisotropy = Math.min(8, maxAnisotropy);
+
   const ground = new THREE.Mesh(
     terrainGeo,
     new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.02,
+      map: detailTex,
+      bumpMap: detailTex,
+      bumpScale: 3.5,
+      roughness: 0.88,
+      metalness: 0.04,
     })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
 
-  // River, roads & landmark overlay layer on top of smooth Vertex-Color terrain
+  // River, roads & landmark overlay layer on top of textured 3-biome terrain
   const overlayMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
     new THREE.MeshStandardMaterial({
       map: diffTex,
+      bumpMap: detailTex,
+      bumpScale: 2.2,
       transparent: true,
-      opacity: 0.72,
-      roughness: 0.88,
-      metalness: 0.02,
+      opacity: 0.78,
+      roughness: 0.86,
+      metalness: 0.03,
       depthWrite: false,
     })
   );
@@ -626,9 +660,11 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
 
   const arenaStoneMat = new THREE.MeshStandardMaterial({
     map: graniteTex,
+    bumpMap: graniteTex,
+    bumpScale: 3.5,
     color: 0xd6d3cb,
-    roughness: 0.84,
-    metalness: 0.06,
+    roughness: 0.82,
+    metalness: 0.08,
   });
   const stepMat = new THREE.MeshStandardMaterial({
     color: 0xbcb8ae,

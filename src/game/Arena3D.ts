@@ -3334,12 +3334,12 @@ export class Arena3DEngine {
       this.camZ += (targetFighter.y + this.lookAheadZ - this.camZ) * lerp;
     }
 
-    // ZERO Camera Shake (buttery smooth camera for viewing & recording TikTok!)
-    const camHeight = 520 / this.currentZoom;
-    const camBackZ = 365 / this.currentZoom;
+    // 45-Degree Heroic Camera Angle (clearly shows tall warriors, faces, armor, capes & 3D scenery!)
+    const camHeight = 415 / this.currentZoom;
+    const camBackZ = 420 / this.currentZoom;
 
     this.camera.position.set(this.camX, camHeight, this.camZ + camBackZ);
-    this.camera.lookAt(this.camX, 0, this.camZ);
+    this.camera.lookAt(this.camX, 32, this.camZ);
 
     this.sunLight.position.set(this.camX + 420, 760, this.camZ + 320);
     this.sunLight.target.position.set(this.camX, 0, this.camZ);

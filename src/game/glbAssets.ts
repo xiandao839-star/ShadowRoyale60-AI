@@ -10,13 +10,13 @@ export interface LoadedGLB {
 }
 
 const CLASS_MODEL_PATH: Record<FighterClassId, string> = {
-  sword: '/models/Knight.glb',
-  assassin: '/models/Rogue.glb',
-  greatsword: '/models/Barbarian.glb',
-  spear: '/models/Knight.glb',
-  archer: '/models/Ranger.glb',
-  tangmen: '/models/Mage.glb',
-  monk: '/models/Barbarian.glb',
+  sword: '/models/Soldier.glb',
+  assassin: '/models/Soldier.glb',
+  greatsword: '/models/Soldier.glb',
+  spear: '/models/Soldier.glb',
+  archer: '/models/Soldier.glb',
+  tangmen: '/models/Soldier.glb',
+  monk: '/models/Soldier.glb',
 };
 
 const loader = new GLTFLoader();
