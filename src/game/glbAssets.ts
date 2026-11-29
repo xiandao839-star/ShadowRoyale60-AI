@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { autoDebug } from './autoDebug';
 import { FighterClassId } from './types';
 
 export interface LoadedGLB {
@@ -30,9 +31,21 @@ export function loadGLB(path: string): Promise<LoadedGLB | null> {
   if (pending) return pending;
 
   const p = new Promise<LoadedGLB | null>((resolve) => {
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      inflight.delete(path);
+      autoDebug.recordAssetError(path, 'Timeout > 15s loading GLB');
+      resolve(null);
+    }, 15000);
+
     loader.load(
       path,
       (gltf) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
         const entry: LoadedGLB = {
           scene: gltf.scene,
           animations: gltf.animations || [],
@@ -48,8 +61,12 @@ export function loadGLB(path: string): Promise<LoadedGLB | null> {
         resolve(entry);
       },
       undefined,
-      () => {
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
         inflight.delete(path);
+        autoDebug.recordAssetError(path, err instanceof Error ? err.message : String(err));
         resolve(null);
       }
     );
@@ -70,6 +87,16 @@ export function preloadAllGLBModels(): void {
   for (const path of paths) {
     void loadGLB(path);
   }
+}
+
+export function getCachedCharacterGLB(
+  classId: FighterClassId
+): { cloned: THREE.Group; animations: THREE.AnimationClip[] } | null {
+  const path = CLASS_MODEL_PATH[classId];
+  const asset = glbCache.get(path);
+  if (!asset) return null;
+  const cloned = SkeletonUtils.clone(asset.scene) as THREE.Group;
+  return { cloned, animations: asset.animations };
 }
 
 export function loadCharacterGLB(

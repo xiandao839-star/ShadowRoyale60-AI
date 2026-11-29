@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { NebulaVfxEngine } from './nebulaFx';
 import { preloadAllGLBModels } from './glbAssets';
+import { autoDebug } from './autoDebug';
 import {
   BOT_COUNT,
   CLASS_CONFIGS,
@@ -58,6 +59,7 @@ import {
   createFighterRig3D,
   FighterRig3D,
   updateFighterRig3D,
+  resetFrameCloneBudget,
 } from './models3d';
 import {
   buildDetailedGroundMesh,
@@ -224,6 +226,7 @@ export class Arena3DEngine {
   private winnerSnapshot: HudSnapshot['winner'] = null;
   private destroyed = false;
   private nebulaFx: NebulaVfxEngine;
+  private unsubDegrade: () => void;
 
   // Reusable geometries for dynamic VFX
   private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
@@ -238,8 +241,8 @@ export class Arena3DEngine {
     this.currentZoom = isMobile ? 0.55 : 0.7;
     this.targetZoom = this.currentZoom;
 
-    // 1. HiDPI Retina Three.js WebGLRenderer (Vibrant Daylight Exposure 1.4!)
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // 1. Mobile-Optimized Sharp Three.js WebGLRenderer (capped at 1.5x DPR)
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -292,8 +295,8 @@ export class Arena3DEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff0d4, 1.35);
     this.sunLight.position.set(MAP_SIZE / 2 + 520, 880, MAP_SIZE / 2 + 380);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 100;
     this.sunLight.shadow.camera.far = 2600;
     const d = 1050;
@@ -328,6 +331,13 @@ export class Arena3DEngine {
     this.scene.add(this.fxGroup);
     this.nebulaFx = new NebulaVfxEngine(this.scene);
     preloadAllGLBModels();
+
+    autoDebug.install();
+    this.unsubDegrade = autoDebug.onDegrade(() => {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.setPixelRatio(1.0);
+      this.composer.setPixelRatio(1.0);
+    });
 
     // 6. Build Ground Plane & 3 Multi-Zone Storm Walls
     this.buildBrightGround();
@@ -1818,6 +1828,7 @@ export class Arena3DEngine {
     if (this.destroyed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
+    const frameStart = performance.now();
     const delta = Math.min(now - this.lastFrameTime, 50);
     this.lastFrameTime = now;
 
@@ -1836,6 +1847,12 @@ export class Arena3DEngine {
     this.update3DVisuals(delta, now * 0.001);
     this.composer.render();
     this.render2DOverlay();
+
+    autoDebug.recordFrame(
+      performance.now() - frameStart,
+      this.renderer.info.render.calls,
+      'sim+mixers+render'
+    );
 
     this.hudEmitTimer += delta;
     if (this.hudEmitTimer >= 100) {
@@ -3182,13 +3199,17 @@ export class Arena3DEngine {
   }
 
   private update3DVisuals(dtMs: number, nowSec: number): void {
+    resetFrameCloneBudget();
     this.nebulaFx.update(dtMs / 1000);
 
-    // 1. Update 60 Rigged 3D GLB Warriors (THREE.AnimationMixer)
+    // 1. Update 60 Rigged 3D GLB Warriors (Frustum Culling + 60Hz/10Hz Mixer Throttling)
     const animDtSec = Math.min(dtMs / 1000, 0.05);
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
-      if (rig) updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec, animDtSec);
+      if (rig) {
+        const distToCam = Math.hypot(f.x - this.camX, f.y - this.camZ);
+        updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec, animDtSec, distToCam);
+      }
     }
 
     // 2. Rotate Floating Skill Scrolls & 3D Loot Drops
@@ -3543,6 +3564,7 @@ export class Arena3DEngine {
     this.renderer.domElement.removeEventListener('pointercancel', this.onPointerUp);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.unsubDegrade();
     this.nebulaFx.destroy();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode) {

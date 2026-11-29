@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AutoDebugHUD } from './components/AutoDebugHUD';
 import {
   Eye,
   Gamepad2,
@@ -908,6 +909,7 @@ export function App() {
           </div>
         </div>
       )}
+      <AutoDebugHUD />
     </div>
   );
 }

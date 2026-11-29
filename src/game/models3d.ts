@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { CLASS_CONFIGS, RARITY_CONFIGS } from './constants';
-import { loadCharacterGLB } from './glbAssets';
+import { getCachedCharacterGLB } from './glbAssets';
 import { Fighter, FighterClassId } from './types';
+
+let clonesThisFrame = 0;
+export function resetFrameCloneBudget(): void {
+  clonesThisFrame = 0;
+}
 
 type AnimKey =
   | 'idle'
@@ -35,6 +40,9 @@ export interface FighterRig3D {
   hyperRing: THREE.Mesh;
   kimChungDome: THREE.Mesh;
   deathPlayed: boolean;
+  mixerAccumDt: number;
+  classId: FighterClassId;
+  glbAttached: boolean;
 }
 
 // Procedural Rotating Golden/Elemental Rune Circle Texture under feet
@@ -343,56 +351,61 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     hyperRing,
     kimChungDome,
     deathPlayed: false,
+    mixerAccumDt: 0,
+    classId,
+    glbAttached: false,
   };
 
-  // Async load & clone rigged KayKit GLB with AnimationMixer
-  void loadCharacterGLB(classId).then((res) => {
-    if (!res) return;
-    const { cloned, animations } = res;
-    placeholderMesh.visible = false;
-    modelHolder.add(cloned);
-
-    // Find right hand weapon bone slot
-    const handR = cloned.getObjectByName('handslot.r') ?? cloned.getObjectByName('hand.r') ?? null;
-    if (handR) {
-      rig.handSlotR = handR;
-      handR.add(rig.weaponPivot);
-    }
-
-    const mixer = new THREE.AnimationMixer(cloned);
-    rig.mixer = mixer;
-
-    const bind = (key: AnimKey, candidates: string[], once = false, speed = 1) => {
-      const clip = findClip(animations, candidates);
-      if (!clip) return;
-      const action = mixer.clipAction(clip);
-      action.timeScale = speed;
-      if (once) {
-        action.setLoop(THREE.LoopOnce, 1);
-        action.clampWhenFinished = true;
-      }
-      rig.actions[key] = action;
-    };
-
-    bind('idle', ['Idle', 'Unarmed_Idle', '2H_Melee_Idle']);
-    bind('run', ['Running_A', 'Running_B', 'Walking_A'], false, 1.2);
-    bind('attack1H', ['1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Horizontal', '1H_Melee_Attack_Stab'], true, 1.65);
-    bind('attack2H', ['2H_Melee_Attack_Chop', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Spin'], true, 1.5);
-    bind('attackDual', ['Dualwield_Melee_Attack_Chop', 'Dualwield_Melee_Attack_Slice'], true, 1.75);
-    bind('attackRanged', ['2H_Ranged_Shoot', '1H_Ranged_Shoot', 'Spellcast_Shoot'], true, 1.6);
-    bind('attackUnarmed', ['Unarmed_Melee_Attack_Punch_A', 'Unarmed_Melee_Attack_Kick'], true, 1.6);
-    bind('dodge', ['Dodge_Forward', 'Jump_Full_Short'], true, 1.5);
-    bind('block', ['Block', 'Blocking'], false, 1.2);
-    bind('hit', ['Hit_A', 'Hit_B'], true, 1.5);
-    bind('death', ['Death_A', 'Death_B'], true, 1.2);
-
-    if (rig.actions.idle) {
-      rig.actions.idle.play();
-      rig.currentAnim = 'idle';
-    }
-  });
-
   return rig;
+}
+
+function tryAttachGLB(rig: FighterRig3D): void {
+  const res = getCachedCharacterGLB(rig.classId);
+  if (!res) return;
+  rig.glbAttached = true;
+  clonesThisFrame++;
+
+  const { cloned, animations } = res;
+  rig.placeholderMesh.visible = false;
+  rig.modelHolder.add(cloned);
+
+  const handR = cloned.getObjectByName('handslot.r') ?? cloned.getObjectByName('hand.r') ?? null;
+  if (handR) {
+    rig.handSlotR = handR;
+    handR.add(rig.weaponPivot);
+  }
+
+  const mixer = new THREE.AnimationMixer(cloned);
+  rig.mixer = mixer;
+
+  const bind = (key: AnimKey, candidates: string[], once = false, speed = 1) => {
+    const clip = findClip(animations, candidates);
+    if (!clip) return;
+    const action = mixer.clipAction(clip);
+    action.timeScale = speed;
+    if (once) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    rig.actions[key] = action;
+  };
+
+  bind('idle', ['Idle', 'Unarmed_Idle', '2H_Melee_Idle']);
+  bind('run', ['Running_A', 'Running_B', 'Walking_A'], false, 1.2);
+  bind('attack1H', ['1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Horizontal', '1H_Melee_Attack_Stab'], true, 1.65);
+  bind('attack2H', ['2H_Melee_Attack_Chop', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Spin'], true, 1.5);
+  bind('attackDual', ['Dualwield_Melee_Attack_Chop', 'Dualwield_Melee_Attack_Slice'], true, 1.75);
+  bind('attackRanged', ['2H_Ranged_Shoot', '1H_Ranged_Shoot', 'Spellcast_Shoot'], true, 1.6);
+  bind('attackUnarmed', ['Unarmed_Melee_Attack_Punch_A', 'Unarmed_Melee_Attack_Kick'], true, 1.6);
+  bind('dodge', ['Dodge_Forward', 'Jump_Full_Short'], true, 1.5);
+  bind('block', ['Block', 'Blocking'], false, 1.2);
+  bind('hit', ['Hit_A', 'Hit_B'], true, 1.5);
+  bind('death', ['Death_A', 'Death_B'], true, 1.2);
+
+  if (rig.actions.idle) {
+    rig.actions.idle.play();
+    rig.currentAnim = 'idle';
+  }
 }
 
 /**
@@ -504,9 +517,14 @@ export function updateFighterRig3D(
   f: Fighter,
   isFocused: boolean,
   nowSec: number,
-  dtSec = 0.016
+  dtSec = 0.016,
+  distToCam = 0
 ): void {
   if (!f.alive) {
+    if (distToCam > 2500) {
+      rig.root.visible = false;
+      return;
+    }
     if (!rig.deathPlayed) {
       rig.deathPlayed = true;
       switchAnim(rig, 'death', 0.15);
@@ -520,6 +538,17 @@ export function updateFighterRig3D(
     rig.auraRing.visible = false;
     rig.shadowDisc.visible = false;
     return;
+  }
+
+  // Distance Culling (> 2500px): hide 3D mesh and skip mixer updates completely!
+  if (distToCam > 2500) {
+    rig.root.visible = false;
+    return;
+  }
+
+  // Staggered GLB attachment: max 2 SkeletonUtils clones per frame (ZERO frame freeze!)
+  if (!rig.glbAttached && clonesThisFrame < 2) {
+    tryAttachGLB(rig);
   }
 
   rig.deathPlayed = false;
@@ -551,7 +580,7 @@ export function updateFighterRig3D(
     }
   }
 
-  // Animation State Machine -> THREE.AnimationMixer crossFadeTo
+  // Animation State Machine -> THREE.AnimationMixer (60Hz in view, 10Hz offscreen!)
   if (rig.mixer) {
     const speed = Math.hypot(f.vx, f.vy);
     let desired: AnimKey = 'idle';
@@ -573,7 +602,12 @@ export function updateFighterRig3D(
     }
 
     switchAnim(rig, desired, 0.11);
-    rig.mixer.update(dtSec);
+    rig.mixerAccumDt += dtSec;
+    const isInCameraView = distToCam <= 1150;
+    if (isInCameraView || rig.mixerAccumDt >= 0.1) {
+      rig.mixer.update(rig.mixerAccumDt);
+      rig.mixerAccumDt = 0;
+    }
   }
 
   // Rotating Tiên Hiệp Pedestal Aura (Emerald / Gold / Red by weapon rarity!)
