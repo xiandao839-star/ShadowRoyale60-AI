@@ -120,18 +120,22 @@ export interface Fighter {
   parries: number;
   damageDealt: number;
 
-  // Ultimate Scroll system
+  // Ultimate Scroll & v5 Loot Upgrades
   ultimateId: UltimateId | null;
   ultimateCooldown: number;
   invulnerableTimer: number; // Hộ Thể Kim Chung 2.5s
   poisonSlowTimer: number; // Đường Môn poison slow
+  speedBoots: boolean; // Giày tăng tốc +18%
+  passiveGem: boolean; // Ngọc Nội Tại +15% dmg & hút máu
 
   // Combat & Environment states
   attack: ActiveAttack | null;
   comboStep: number;
   comboResetTimer: number;
   parryWindowTimer: number;
+  parryTriggeredHit: boolean; // true = Perfect Timing (0s CD reset!), false on expire = 0.25s stumble + 4.5s CD
   parryCooldown: number;
+  dodgeChain: number; // Consecutive Perfect Dodges / Parries for TikTok Caster!
   staggerTimer: number;
   dashTimer: number;
   dashVx: number;
@@ -167,7 +171,7 @@ export interface Obstacle {
   x: number;
   y: number;
   radius: number;
-  kind: 'pillar' | 'rock' | 'bamboo_cluster' | 'tent';
+  kind: 'pillar' | 'rock' | 'bamboo_cluster' | 'tent' | 'house';
 }
 
 export interface Bush {
@@ -197,7 +201,7 @@ export interface LootChest {
   y: number;
   rarity: RarityId;
   opened: boolean;
-  lootKind: 'weapon' | 'armor' | 'potion' | 'scroll';
+  lootKind: 'weapon' | 'armor' | 'potion' | 'scroll' | 'boots' | 'gem';
   pulsePhase: number;
 }
 
@@ -314,6 +318,9 @@ export interface FocusedFighterSnapshot {
   staggered: boolean;
   inBush: boolean;
   corroded: boolean;
+  speedBoots: boolean;
+  passiveGem: boolean;
+  dodgeChain: number;
   ultimateId: UltimateId | null;
   ultimateCd: number;
   specialCd: number;

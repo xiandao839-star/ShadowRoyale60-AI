@@ -22,6 +22,7 @@ export interface AIWorldView {
   stormCenterX: number;
   stormCenterY: number;
   stormRadius: number;
+  matchTimeSec: number;
 }
 
 export interface AIActions {
@@ -49,7 +50,8 @@ export function updateBotAI(
 
   const cfg = CLASS_CONFIGS[bot.classId];
   const slowMult = bot.poisonSlowTimer > 0 ? 0.65 : 1;
-  const moveSpd = cfg.moveSpeed * slowMult;
+  const bootsMult = bot.speedBoots ? 1.18 : 1;
+  const moveSpd = cfg.moveSpeed * slowMult * bootsMult;
 
   // 1. Staggered -> check Escape (25s CD)
   if (bot.staggerTimer > 0) {
@@ -236,9 +238,12 @@ export function updateBotAI(
   }
 
   // === PRIORITY 5: PICK UP NEARBY SKILL SCROLL (CUỘN BÍ KÍP) ===
-  if (!bot.ultimateId && enemyDist > 160) {
+  const isEarlyLootPhase = world.matchTimeSec < 60;
+  const scrollAggroDist = isEarlyLootPhase ? 170 : 160;
+  const scrollSearchRad = isEarlyLootPhase ? 860 : 520;
+  if (!bot.ultimateId && enemyDist > scrollAggroDist) {
     let bestScroll: SkillScrollDrop | null = null;
-    let bestScrollD2 = 440 * 440;
+    let bestScrollD2 = scrollSearchRad * scrollSearchRad;
     for (let i = 0; i < world.scrolls.length; i++) {
       const sc = world.scrolls[i];
       if (sc.picked) continue;
@@ -253,16 +258,23 @@ export function updateBotAI(
       bot.facing = angle;
       bot.vx = Math.cos(angle) * moveSpd;
       bot.vy = Math.sin(angle) * moveSpd;
-      bot.aiIntention = 'Nhặt Bí Kíp Tuyệt Kỹ';
+      bot.aiIntention = 'Đi nhặt Bí Kíp';
       return;
     }
   }
 
-  // === PRIORITY 6: LOOT CHEST WHEN GEAR IS WEAK ===
+  // === PRIORITY 6: LOOT CHESTS (Strong priority in first 60s!) ===
   const myWeaponTier = RARITY_CONFIGS[bot.weaponRarity].tier;
-  if ((myWeaponTier < 3 || bot.potions === 0) && enemyDist > 220) {
+  const wantsLoot =
+    isEarlyLootPhase
+      ? myWeaponTier < 4 || !bot.speedBoots || !bot.passiveGem
+      : myWeaponTier < 3 || bot.potions === 0;
+  const lootSafeDist = isEarlyLootPhase ? 175 : 220;
+  const lootSearchRad = isEarlyLootPhase ? 950 : 520;
+
+  if (wantsLoot && enemyDist > lootSafeDist) {
     let bestChest: LootChest | null = null;
-    let bestChestD2 = 440 * 440;
+    let bestChestD2 = lootSearchRad * lootSearchRad;
     for (let i = 0; i < world.chests.length; i++) {
       const c = world.chests[i];
       if (c.opened) continue;
@@ -281,7 +293,7 @@ export function updateBotAI(
       bot.facing = angle;
       bot.vx = Math.cos(angle) * moveSpd;
       bot.vy = Math.sin(angle) * moveSpd;
-      bot.aiIntention = 'Mở rương nhặt đồ';
+      bot.aiIntention = 'Loot đồ đầu trận';
       return;
     }
   }

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
   BOT_COUNT,
-  BOT_NAMES,
   CLASS_CONFIGS,
   CLASS_LIST,
   DASH_COOLDOWN_MS,
@@ -9,10 +8,12 @@ import {
   DASH_STAMINA_COST,
   ESCAPE_COOLDOWN_MS,
   FIGHTER_RADIUS,
+  generateRealGamerNames,
   HEAL_AMOUNT,
   HEAL_DURATION_MS,
   MAP_SIZE,
   PARRY_COOLDOWN_MS,
+  PARRY_MISS_STUMBLE_MS,
   PARRY_WINDOW_MS,
   RARITY_CONFIGS,
   STAGGER_KNOCKUP_MS,
@@ -25,7 +26,6 @@ import {
   AttackKind,
   Bush,
   CameraMode,
-  Campfire,
   ExplosiveTrap,
   Fighter,
   HudSnapshot,
@@ -40,6 +40,8 @@ import {
 import { AIActions, updateBotAI } from './ai';
 import { soundFX } from './sound';
 import { createFighterRig3D, FighterRig3D, updateFighterRig3D } from './models3d';
+import { buildDetailedGroundMesh, populateWorldArchitecture3D } from './worldBuilder3d';
+import { tiktokCaster } from './caster';
 
 interface FloatingText2D {
   x: number;
@@ -115,11 +117,12 @@ export class Arena3DEngine {
   private trapMeshes: Map<number, THREE.Mesh> = new Map();
   private skySwordMeshes: Map<SkySwordFX, THREE.Mesh> = new Map();
   private campfireMeshes: THREE.Mesh[] = [];
+  private bannerMeshes: THREE.Mesh[] = [];
+  private fireflyMeshes: THREE.Mesh[] = [];
 
   private obstacles: Obstacle[] = [];
   private bushes: Bush[] = [];
   private waterPools: WaterPool[] = [];
-  private campfires: Campfire[] = [];
   private chests: LootChest[] = [];
   private scrolls: SkillScrollDrop[] = [];
   private projectiles: Projectile[] = [];
@@ -134,18 +137,18 @@ export class Arena3DEngine {
   private killFeedSeq = 1;
   private entitySeq = 1;
 
-  // Storm state (50s phases -> 4-5 min match)
+  // Storm state for 8000x8000 map
   private stormCenterX = MAP_SIZE / 2;
   private stormCenterY = MAP_SIZE / 2;
   private stormTargetCenterX = MAP_SIZE / 2;
   private stormTargetCenterY = MAP_SIZE / 2;
-  private stormRadius = 2450;
-  private stormTargetRadius = 1750;
+  private stormRadius = 4800;
+  private stormTargetRadius = 3400;
   private stormPhase = 1;
   private stormTimer = 0;
   private matchTimeSec = 0;
 
-  // Camera & Wide MOBA Zoom + Look-Ahead + Shake
+  // Camera & Wide MOBA Zoom + Look-Ahead (ZERO Camera Shake!)
   public cameraMode: CameraMode = 'auto';
   public speedMultiplier: 1 | 2 | 4 = 1;
   private focusedBotId: number | null = null;
@@ -156,8 +159,6 @@ export class Arena3DEngine {
   private lookAheadZ = 0;
   private currentZoom: number;
   private targetZoom: number;
-  private shakeTimer = 0;
-  private shakeIntensity = 0;
   private playerBotId: number | null = null;
 
   // Input state
@@ -292,176 +293,8 @@ export class Arena3DEngine {
     this.resizeOverlay();
   }
 
-  /**
-   * Bright Golden-Hour 4-Biome Ground Texture (2048x2048 procedural canvas -> crisp 3D floor)
-   */
   private buildBrightGround(): void {
-    const texSize = 2048;
-    const canvas = document.createElement('canvas');
-    canvas.width = texSize;
-    canvas.height = texSize;
-    const ctx = canvas.getContext('2d')!;
-    const scale = texSize / MAP_SIZE;
-    const cx = texSize / 2;
-    const cy = texSize / 2;
-
-    // Bright sunlit grassland/meadow earth base
-    ctx.fillStyle = '#4c6642';
-    ctx.fillRect(0, 0, texSize, texSize);
-
-    // Subtle natural terrain texture variation
-    for (let i = 0; i < 600; i++) {
-      const rx = ((i * 397) % texSize);
-      const ry = ((i * 751) % texSize);
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(92, 128, 72, 0.25)' : 'rgba(60, 82, 52, 0.25)';
-      ctx.beginPath();
-      ctx.arc(rx, ry, 18 + (i % 34), 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // BIOME 2: Lush Bamboo & Pine Forest (NW & SE)
-    const drawForestPatch = (x: number, y: number, r: number) => {
-      const grad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
-      grad.addColorStop(0, '#2d5a3c');
-      grad.addColorStop(0.7, '#386b45');
-      grad.addColorStop(1, 'rgba(76, 102, 66, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    drawForestPatch(cx - 1050 * scale, cy - 1050 * scale, 1020 * scale);
-    drawForestPatch(cx + 1050 * scale, cy + 1050 * scale, 1020 * scale);
-
-    // BIOME 3: Shallow Turquoise River Bed (NE & SW)
-    const streamCoords: Array<[number, number, number, number]> = [
-      [MAP_SIZE / 2 + 880, MAP_SIZE / 2 - 880, 270, 145],
-      [MAP_SIZE / 2 + 1180, MAP_SIZE / 2 - 640, 250, 135],
-      [MAP_SIZE / 2 + 1440, MAP_SIZE / 2 - 360, 225, 125],
-      [MAP_SIZE / 2 - 880, MAP_SIZE / 2 + 880, 270, 145],
-      [MAP_SIZE / 2 - 1180, MAP_SIZE / 2 + 620, 250, 135],
-      [MAP_SIZE / 2 - 1440, MAP_SIZE / 2 + 320, 215, 125],
-    ];
-    for (const [wx, wy, rx, ry] of streamCoords) {
-      // Sandy bank
-      ctx.fillStyle = '#9b8b6b';
-      ctx.beginPath();
-      ctx.ellipse(wx * scale, wy * scale, (rx + 28) * scale, (ry + 28) * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Crystal turquoise water
-      ctx.fillStyle = '#2890b8';
-      ctx.beginPath();
-      ctx.ellipse(wx * scale, wy * scale, rx * scale, ry * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#4cb8dc';
-      ctx.beginPath();
-      ctx.ellipse((wx - 10) * scale, (wy - 8) * scale, rx * 0.72 * scale, ry * 0.68 * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // BIOME 4: 4 Warm Terracotta Treasure Camps
-    const camps: Array<[number, number]> = [
-      [MAP_SIZE / 2, MAP_SIZE / 2 - 1350],
-      [MAP_SIZE / 2, MAP_SIZE / 2 + 1350],
-      [MAP_SIZE / 2 - 1350, MAP_SIZE / 2],
-      [MAP_SIZE / 2 + 1350, MAP_SIZE / 2],
-    ];
-    for (const [campX, campY] of camps) {
-      ctx.fillStyle = '#8b5a3c';
-      ctx.beginPath();
-      ctx.arc(campX * scale, campY * scale, 275 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#d97706';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-
-    // BIOME 1: Central Ancient Sunlit Sandstone Arena + Golden Bagua (Bát Quái)
-    ctx.fillStyle = '#9ca39a';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 780 * scale, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Flagstone lines inside central arena
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 775 * scale, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
-    ctx.lineWidth = 2;
-    const tileStep = 64;
-    for (let x = cx - 420; x <= cx + 420; x += tileStep) {
-      ctx.beginPath();
-      ctx.moveTo(x, cy - 420);
-      ctx.lineTo(x, cy + 420);
-      ctx.stroke();
-    }
-    for (let y = cy - 420; y <= cy + 420; y += tileStep) {
-      ctx.beginPath();
-      ctx.moveTo(cx - 420, y);
-      ctx.lineTo(cx + 420, y);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Arena Outer Rim & Golden Bagua Octagon
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 780 * scale, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#d97706';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 530 * scale, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Yin-Yang Center Emblem
-    const yyR = 135 * scale;
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath();
-    ctx.arc(cx, cy, yyR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(cx, cy, yyR, -Math.PI / 2, Math.PI / 2);
-    ctx.fill();
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath();
-    ctx.arc(cx, cy - yyR / 2, yyR / 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.arc(cx, cy + yyR / 2, yyR / 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.arc(cx, cy - yyR / 2, yyR * 0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(cx, cy + yyR / 2, yyR * 0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(cx, cy, yyR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-
-    const groundGeo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE);
-    const groundMat = new THREE.MeshStandardMaterial({
-      map: texture,
-      roughness: 0.88,
-      metalness: 0.05,
-    });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
-    ground.receiveShadow = true;
+    const ground = buildDetailedGroundMesh(this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(ground);
   }
 
@@ -587,7 +420,6 @@ export class Arena3DEngine {
 
   // === RESET & BUILD 3D WORLD ===
   public resetMatch(): void {
-    // Clear dynamic groups
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
@@ -602,12 +434,7 @@ export class Arena3DEngine {
     this.projMeshes.clear();
     this.trapMeshes.clear();
     this.skySwordMeshes.clear();
-    this.campfireMeshes = [];
 
-    this.obstacles = [];
-    this.bushes = [];
-    this.waterPools = [];
-    this.campfires = [];
     this.chests = [];
     this.scrolls = [];
     this.projectiles = [];
@@ -622,13 +449,14 @@ export class Arena3DEngine {
     this.winnerSnapshot = null;
     this.matchTimeSec = 0;
 
+    // 8000x8000 Storm Eye
     const offsetAngle = Math.random() * Math.PI * 2;
-    this.stormCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle) * 420;
-    this.stormCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle) * 420;
-    this.stormTargetCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle + 0.9) * 260;
-    this.stormTargetCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle + 0.9) * 260;
-    this.stormRadius = 2450;
-    this.stormTargetRadius = 1750;
+    this.stormCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle) * 700;
+    this.stormCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle) * 700;
+    this.stormTargetCenterX = MAP_SIZE / 2 + Math.cos(offsetAngle + 0.9) * 420;
+    this.stormTargetCenterY = MAP_SIZE / 2 + Math.sin(offsetAngle + 0.9) * 420;
+    this.stormRadius = 4800;
+    this.stormTargetRadius = 3400;
     this.stormPhase = 1;
     this.stormTimer = 0;
 
@@ -638,218 +466,68 @@ export class Arena3DEngine {
     this.joyX = 0;
     this.joyY = 0;
 
+    // 1. Build 8000x8000 3D World Architecture (Cổ Trấn, Rừng Trúc + Đom Đóm, Bát Quái + Cờ Chiến, Doanh Trại)
+    const built = populateWorldArchitecture3D(this.worldGroup);
+    this.obstacles = built.obstacles;
+    this.bushes = built.bushes;
+    this.waterPools = built.waterPools;
+    this.campfireMeshes = built.campfireMeshes;
+    this.bannerMeshes = built.bannerMeshes;
+    this.fireflyMeshes = built.fireflyMeshes;
+
     const cx = MAP_SIZE / 2;
     const cy = MAP_SIZE / 2;
 
-    // 1. Water pools (for ripple physics)
-    const streamCoords: Array<[number, number, number, number, number]> = [
-      [cx + 880, cy - 880, 270, 145, -0.5],
-      [cx + 1180, cy - 640, 250, 135, -0.3],
-      [cx + 1440, cy - 360, 225, 125, 0.2],
-      [cx - 880, cy + 880, 270, 145, -0.5],
-      [cx - 1180, cy + 620, 250, 135, -0.2],
-      [cx - 1440, cy + 320, 215, 125, 0.3],
-    ];
-    for (const [wx, wy, rx, ry, ang] of streamCoords) {
-      this.waterPools.push({ x: wx, y: wy, rx, ry, angle: ang });
-    }
-
-    // 2. Central Arena 3D Stone Pillars & 4 Golden Martial God Statues
-    let obsId = 1;
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.6 });
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      roughness: 0.3,
-      metalness: 0.75,
-    });
-
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const px = cx + Math.cos(a) * 530;
-      const py = cy + Math.sin(a) * 530;
-      this.obstacles.push({ id: obsId++, x: px, y: py, radius: 36, kind: 'pillar' });
-
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(28, 34, 96, 10), pillarMat);
-      pillar.position.set(px, 48, py);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      this.worldGroup.add(pillar);
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(36, 32, 10, 10), goldMat);
-      cap.position.set(px, 98, py);
-      this.worldGroup.add(cap);
-
-      // Every 2nd pillar gets a Golden Martial God Statue bust on top!
-      if (i % 2 === 0) {
-        const statue = new THREE.Mesh(new THREE.OctahedronGeometry(20, 1), goldMat);
-        statue.position.set(px, 124, py);
-        statue.castShadow = true;
-        this.worldGroup.add(statue);
-      }
-    }
-
-    // 3. 4 Treasure Camps: 3D War Tents, Palisade Logs, Campfires & High-Tier Chests
-    const campCenters: Array<[number, number]> = [
-      [cx, cy - 1350],
-      [cx, cy + 1350],
-      [cx - 1350, cy],
-      [cx + 1350, cy],
-    ];
-    const tentMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
-
+    // 2. Spawn 120 Loot Chests (Weapons, Armor, Speed Boots, Passive Gems, Skill Scrolls, Potions)
     let chestId = 1;
+    const campCenters: Array<[number, number]> = [
+      [cx, cy - 2750],
+      [cx, cy + 2750],
+      [cx - 2750, cy],
+      [cx + 2750, cy],
+    ];
     for (const [campX, campY] of campCenters) {
-      const tentOffsets: Array<[number, number]> = [
-        [-125, -70],
-        [125, 70],
-      ];
-      for (const [ox, oy] of tentOffsets) {
-        const tx = campX + ox;
-        const ty = campY + oy;
-        this.obstacles.push({ id: obsId++, x: tx, y: ty, radius: 44, kind: 'tent' });
-
-        const tent = new THREE.Mesh(new THREE.ConeGeometry(48, 72, 6), tentMat);
-        tent.position.set(tx, 36, ty);
-        tent.castShadow = true;
-        tent.receiveShadow = true;
-        this.worldGroup.add(tent);
-
-        const finial = new THREE.Mesh(new THREE.SphereGeometry(7, 8, 8), goldMat);
-        finial.position.set(tx, 74, ty);
-        this.worldGroup.add(finial);
-      }
-
-      // 3D Campfire
-      this.campfires.push({ x: campX, y: campY, phase: Math.random() * Math.PI * 2 });
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(14, 28, 7),
-        new THREE.MeshBasicMaterial({ color: 0xf97316 })
-      );
-      flame.position.set(campX, 14, campY);
-      this.worldGroup.add(flame);
-      this.campfireMeshes.push(flame);
-
-      // 3D Palisade Fence Posts
-      for (let p = 0; p < 16; p++) {
-        if (p % 4 === 0) continue;
-        const a = (p / 16) * Math.PI * 2;
-        const log = new THREE.Mesh(new THREE.CylinderGeometry(8, 9, 44, 6), woodMat);
-        log.position.set(campX + Math.cos(a) * 260, 22, campY + Math.sin(a) * 260);
-        log.castShadow = true;
-        this.worldGroup.add(log);
-      }
-
-      // 4 High-Tier Chests per Camp
-      for (let k = 0; k < 4; k++) {
-        const a = (k / 4) * Math.PI * 2 + 0.4;
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + 0.3;
         const rarity: RarityId = k === 0 ? 'legendary' : k <= 2 ? 'epic' : 'rare';
+        const kinds: LootChest['lootKind'][] = ['scroll', 'weapon', 'armor', 'boots', 'gem'];
         this.spawnChest(
           chestId++,
-          campX + Math.cos(a) * 100,
-          campY + Math.sin(a) * 100,
+          campX + Math.cos(a) * 140,
+          campY + Math.sin(a) * 140,
           rarity,
-          k === 0 ? 'scroll' : k === 1 ? 'weapon' : k === 2 ? 'armor' : 'potion'
+          kinds[k % kinds.length]
         );
       }
     }
 
-    // 4. 3D Lush Stealth Bushes
-    const bushMat = new THREE.MeshStandardMaterial({
-      color: 0x15803d,
-      roughness: 0.85,
-      transparent: true,
-      opacity: 0.82,
-    });
-    let bushId = 1;
-    for (let i = 0; i < 46; i++) {
-      let bx: number;
-      let by: number;
-      if (i < 16) {
-        bx = 320 + Math.random() * 1350;
-        by = 320 + Math.random() * 1350;
-      } else if (i < 32) {
-        bx = cx + 280 + Math.random() * 1350;
-        by = cy + 280 + Math.random() * 1350;
-      } else {
-        bx = 260 + Math.random() * (MAP_SIZE - 520);
-        by = 260 + Math.random() * (MAP_SIZE - 520);
-      }
-      if (Math.hypot(bx - cx, by - cy) < 280) continue;
-      const r = 52 + Math.random() * 24;
-      this.bushes.push({ id: bushId++, x: bx, y: by, radius: r });
-
-      const bushMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.72, 1), bushMat);
-      bushMesh.scale.set(1.2, 0.48, 1.2);
-      bushMesh.position.set(bx, 12, by);
-      bushMesh.receiveShadow = true;
-      this.worldGroup.add(bushMesh);
-    }
-
-    // 5. 3D Pine Trees, Bamboo Stalks & Stylized Boulders
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.8 });
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
-    for (let i = 0; i < 40; i++) {
-      const rx = 240 + Math.random() * (MAP_SIZE - 480);
-      const ry = 240 + Math.random() * (MAP_SIZE - 480);
-      if (Math.hypot(rx - cx, ry - cy) < 380) continue;
-      const inForest = (rx < cx && ry < cy) || (rx > cx && ry > cy);
-      const rad = 28 + Math.random() * 24;
-      this.obstacles.push({
-        id: obsId++,
-        x: rx,
-        y: ry,
-        radius: rad,
-        kind: inForest ? 'bamboo_cluster' : 'rock',
-      });
-
-      if (inForest) {
-        // 3D Multi-Tiered Pine Tree!
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(7, 10, 42, 6), woodMat);
-        trunk.position.set(rx, 21, ry);
-        trunk.castShadow = true;
-        this.worldGroup.add(trunk);
-
-        const tier1 = new THREE.Mesh(new THREE.ConeGeometry(rad * 1.15, 62, 7), pineMat);
-        tier1.position.set(rx, 58, ry);
-        tier1.castShadow = true;
-        this.worldGroup.add(tier1);
-
-        const tier2 = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.82, 48, 7), pineMat);
-        tier2.position.set(rx, 90, ry);
-        tier2.castShadow = true;
-        this.worldGroup.add(tier2);
-      } else {
-        // 3D Stylized Rock Boulder
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), rockMat);
-        rock.scale.set(1, 0.72, 1);
-        rock.position.set(rx, rad * 0.45, ry);
-        rock.castShadow = true;
-        rock.receiveShadow = true;
-        this.worldGroup.add(rock);
-      }
-    }
-
-    // 6. Scattered Loot Chests + 10 Skill Scrolls
-    for (let i = 0; i < 52; i++) {
-      const x = 260 + Math.random() * (MAP_SIZE - 520);
-      const y = 260 + Math.random() * (MAP_SIZE - 520);
+    // 100 more chests spread across Cổ Trấn, Rừng Trúc, and Arena perimeter
+    for (let i = 0; i < 100; i++) {
+      const x = 420 + Math.random() * (MAP_SIZE - 840);
+      const y = 420 + Math.random() * (MAP_SIZE - 840);
       const roll = Math.random();
       const rarity: RarityId =
-        roll < 0.14 ? 'legendary' : roll < 0.42 ? 'epic' : roll < 0.78 ? 'rare' : 'common';
+        roll < 0.16 ? 'legendary' : roll < 0.44 ? 'epic' : roll < 0.78 ? 'rare' : 'common';
       const lootRoll = Math.random();
-      this.spawnChest(
-        chestId++,
-        x,
-        y,
-        rarity,
-        lootRoll < 0.18 ? 'scroll' : lootRoll < 0.52 ? 'weapon' : lootRoll < 0.8 ? 'armor' : 'potion'
-      );
+      const lootKind: LootChest['lootKind'] =
+        lootRoll < 0.14
+          ? 'scroll'
+          : lootRoll < 0.36
+          ? 'weapon'
+          : lootRoll < 0.56
+          ? 'armor'
+          : lootRoll < 0.7
+          ? 'boots'
+          : lootRoll < 0.84
+          ? 'gem'
+          : 'potion';
+      this.spawnChest(chestId++, x, y, rarity, lootKind);
     }
 
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      const dist = 340 + Math.random() * 1100;
+    // 18 Glowing Skill Scrolls directly on map
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const dist = 600 + Math.random() * 2400;
       this.spawnScroll(
         cx + Math.cos(a) * dist,
         cy + Math.sin(a) * dist,
@@ -857,27 +535,28 @@ export class Arena3DEngine {
       );
     }
 
-    // 7. Spawn 60 3D Stylized Warriors (All 6 Classes!)
+    // 3. Spawn 60 Warriors with Real Vietnamese Gamer Nicknames spread across 8000x8000!
+    const gamerNames = generateRealGamerNames(BOT_COUNT);
     for (let i = 0; i < BOT_COUNT; i++) {
       const classId = CLASS_LIST[i % CLASS_LIST.length];
       const cfg = CLASS_CONFIGS[classId];
-      const angle = (i / BOT_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
-      const dist = 340 + Math.random() * 1460;
-      let sx = clamp(cx + Math.cos(angle) * dist, 180, MAP_SIZE - 180);
-      let sy = clamp(cy + Math.sin(angle) * dist, 180, MAP_SIZE - 180);
+      const angle = (i / BOT_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+      const dist = 680 + Math.random() * 2800;
+      let sx = clamp(cx + Math.cos(angle) * dist, 320, MAP_SIZE - 320);
+      let sy = clamp(cy + Math.sin(angle) * dist, 320, MAP_SIZE - 320);
 
       for (const obs of this.obstacles) {
         const d = Math.hypot(sx - obs.x, sy - obs.y);
-        if (d < obs.radius + FIGHTER_RADIUS + 14) {
+        if (d < obs.radius + FIGHTER_RADIUS + 18) {
           const a = Math.atan2(sy - obs.y, sx - obs.x);
-          sx = obs.x + Math.cos(a) * (obs.radius + FIGHTER_RADIUS + 18);
-          sy = obs.y + Math.sin(a) * (obs.radius + FIGHTER_RADIUS + 18);
+          sx = obs.x + Math.cos(a) * (obs.radius + FIGHTER_RADIUS + 22);
+          sy = obs.y + Math.sin(a) * (obs.radius + FIGHTER_RADIUS + 22);
         }
       }
 
       const fighter: Fighter = {
         id: i + 1,
-        name: BOT_NAMES[i % BOT_NAMES.length],
+        name: gamerNames[i],
         classId,
         x: sx,
         y: sy,
@@ -903,12 +582,16 @@ export class Arena3DEngine {
         ultimateCooldown: 0,
         invulnerableTimer: 0,
         poisonSlowTimer: 0,
+        speedBoots: false,
+        passiveGem: false,
 
         attack: null,
         comboStep: 0,
         comboResetTimer: 0,
         parryWindowTimer: 0,
+        parryTriggeredHit: false,
         parryCooldown: 0,
+        dodgeChain: 0,
         staggerTimer: 0,
         dashTimer: 0,
         dashVx: 0,
@@ -929,7 +612,7 @@ export class Arena3DEngine {
         walkPhase: Math.random() * 10,
 
         isPlayer: false,
-        aiIntention: 'Tuần tra tìm địch',
+        aiIntention: 'Loot đồ đầu trận',
         aiTargetId: null,
         aiStrafeDir: Math.random() < 0.5 ? -1 : 1,
         aiDecisionTimer: Math.random() * 200,
@@ -948,6 +631,9 @@ export class Arena3DEngine {
     this.focusedBotId = this.fighters[0]?.id ?? null;
     this.camX = this.fighters[0]?.x ?? cx;
     this.camZ = this.fighters[0]?.y ?? cy;
+
+    tiktokCaster.reset();
+    tiktokCaster.trigger('match_start', {}, true);
     this.emitHud();
   }
 
@@ -1203,24 +889,31 @@ export class Arena3DEngine {
     }
   }
 
-  private spawnFloatingText(x: number, z: number, msg: string, color: string, fontSize = 14): void {
-    if (this.floatingTexts.length > 48) this.floatingTexts.shift();
+  private spawnFloatingText(
+    x: number,
+    z: number,
+    msg: string,
+    color: string,
+    fontSize = 12,
+    durationMs = 520
+  ): void {
+    // Prevent overlapping popups right on top of each other
+    const recent = this.floatingTexts.filter(
+      (ft) => Math.hypot(ft.x - x, ft.z - z) < 40 && ft.life > ft.maxLife * 0.5
+    );
+    if (recent.length >= 2) return;
+    if (this.floatingTexts.length > 36) this.floatingTexts.shift();
     this.floatingTexts.push({
       x,
-      y: 44,
+      y: 48 + recent.length * 16,
       z,
-      vy: 45,
+      vy: 38,
       msg,
       color,
       fontSize,
-      life: 820,
-      maxLife: 820,
+      life: durationMs,
+      maxLife: durationMs,
     });
-  }
-
-  private triggerShake(durationMs: number, intensity: number): void {
-    this.shakeTimer = Math.max(this.shakeTimer, durationMs);
-    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
   }
 
   private isNearCamera(x: number, y: number): boolean {
@@ -1354,9 +1047,9 @@ export class Arena3DEngine {
     f.lastActionIntensity += 130;
 
     if (this.isNearCamera(f.x, f.y)) {
-      this.spawnFloatingText(f.x, f.y, `★ ${ult.name.toUpperCase()}!`, ult.hex, 19);
+      this.spawnFloatingText(f.x, f.y, `★ ${ult.name}`, ult.hex, 14, 720);
       soundFX.playParry();
-      this.triggerShake(190, 14);
+      tiktokCaster.trigger('ultimate', { name: f.name, ult: ult.name });
     }
     this.spawnRing3D(f.x, f.y, 145, ult.color, 360);
 
@@ -1468,10 +1161,18 @@ export class Arena3DEngine {
   }
 
   private triggerParry = (f: Fighter): void => {
-    if (!f.alive || f.staggerTimer > 0 || f.parryCooldown > 0 || f.attack !== null) return;
+    if (
+      !f.alive ||
+      f.staggerTimer > 0 ||
+      f.parryCooldown > 0 ||
+      f.parryWindowTimer > 0 ||
+      f.attack !== null
+    ) {
+      return;
+    }
     f.healTimer = 0;
     f.parryWindowTimer = PARRY_WINDOW_MS;
-    f.parryCooldown = PARRY_COOLDOWN_MS;
+    f.parryTriggeredHit = false;
     f.vx = 0;
     f.vy = 0;
   };
@@ -1553,23 +1254,24 @@ export class Arena3DEngine {
     const dtSec = dtMs / 1000;
     this.matchTimeSec += dtSec;
 
-    // 1. Storm (50s phases)
+    // 1. Storm (50s phases on 8000x8000 map)
     this.stormTimer += dtSec;
     if (this.stormTimer >= 50 && this.stormPhase < 5) {
       this.stormTimer = 0;
       this.stormPhase++;
-      const targets = [1750, 1200, 740, 360, 130];
-      this.stormTargetRadius = targets[this.stormPhase - 1] ?? 130;
+      const targets = [3400, 2200, 1300, 640, 200];
+      this.stormTargetRadius = targets[this.stormPhase - 1] ?? 200;
       if (this.stormPhase >= 4) {
         this.stormTargetCenterX = MAP_SIZE / 2;
         this.stormTargetCenterY = MAP_SIZE / 2;
       } else {
-        this.stormTargetCenterX = MAP_SIZE / 2 + (Math.random() - 0.5) * 380;
-        this.stormTargetCenterY = MAP_SIZE / 2 + (Math.random() - 0.5) * 380;
+        this.stormTargetCenterX = MAP_SIZE / 2 + (Math.random() - 0.5) * 680;
+        this.stormTargetCenterY = MAP_SIZE / 2 + (Math.random() - 0.5) * 680;
       }
+      tiktokCaster.trigger('storm', { phase: this.stormPhase });
     }
     if (this.stormRadius > this.stormTargetRadius) {
-      this.stormRadius = Math.max(this.stormTargetRadius, this.stormRadius - 18 * dtSec);
+      this.stormRadius = Math.max(this.stormTargetRadius, this.stormRadius - 32 * dtSec);
     }
     this.stormCenterX += (this.stormTargetCenterX - this.stormCenterX) * 0.16 * dtSec;
     this.stormCenterY += (this.stormTargetCenterY - this.stormCenterY) * 0.16 * dtSec;
@@ -1593,6 +1295,7 @@ export class Arena3DEngine {
       stormCenterX: this.stormCenterX,
       stormCenterY: this.stormCenterY,
       stormRadius: this.stormRadius,
+      matchTimeSec: this.matchTimeSec,
     };
     const aiActions: AIActions = {
       startAttack: this.startAttack,
@@ -1612,7 +1315,19 @@ export class Arena3DEngine {
       aliveCount++;
       lastAlive = f;
 
-      if (f.parryWindowTimer > 0) f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dtMs);
+      // Exact Perfect Timing Dodge/Parry expiration check:
+      // If 220ms window ends WITHOUT catching an enemy hit -> 0.25s stumble + 4.5s CD!
+      if (f.parryWindowTimer > 0) {
+        f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dtMs);
+        if (f.parryWindowTimer === 0 && !f.parryTriggeredHit) {
+          f.parryCooldown = PARRY_COOLDOWN_MS; // 4.5s penalty!
+          f.staggerTimer = Math.max(f.staggerTimer, PARRY_MISS_STUMBLE_MS); // 0.25s stumble!
+          f.dodgeChain = 0;
+          if (this.isNearCamera(f.x, f.y)) {
+            this.spawnFloatingText(f.x, f.y, 'Hụt nhịp!', '#94a3b8', 11, 450);
+          }
+        }
+      }
       if (f.parryCooldown > 0) f.parryCooldown = Math.max(0, f.parryCooldown - dtMs);
       if (f.staggerTimer > 0) f.staggerTimer = Math.max(0, f.staggerTimer - dtMs);
       if (f.dashCooldown > 0) f.dashCooldown = Math.max(0, f.dashCooldown - dtMs);
@@ -1794,13 +1509,15 @@ export class Arena3DEngine {
         damageDealt: Math.round(lastAlive.damageDealt),
       };
       this.focusedBotId = lastAlive.id;
+      tiktokCaster.trigger('winner', { name: lastAlive.name, count: lastAlive.kills }, true);
       this.emitHud();
     }
   }
 
   private handlePlayerMove(player: Fighter): void {
     const cfg = CLASS_CONFIGS[player.classId];
-    const moveSpd = cfg.moveSpeed * (player.poisonSlowTimer > 0 ? 0.65 : 1);
+    const moveSpd =
+      cfg.moveSpeed * (player.poisonSlowTimer > 0 ? 0.65 : 1) * (player.speedBoots ? 1.18 : 1);
     if (player.staggerTimer > 0) {
       player.vx = 0;
       player.vy = 0;
@@ -1848,13 +1565,23 @@ export class Arena3DEngine {
       f.ultimateCooldown = 0;
       const uCfg = ULTIMATE_CONFIGS[ultId];
       if (this.isNearCamera(f.x, f.y)) {
-        this.spawnFloatingText(f.x, f.y, `Bí Kíp: ${uCfg.shortName}!`, uCfg.hex, 14);
+        this.spawnFloatingText(f.x, f.y, `Bí Kíp: ${uCfg.shortName}`, uCfg.hex, 12, 550);
+      }
+    } else if (chest.lootKind === 'boots') {
+      f.speedBoots = true;
+      if (this.isNearCamera(f.x, f.y)) {
+        this.spawnFloatingText(f.x, f.y, 'Giày Tốc +18%', '#38bdf8', 11, 500);
+      }
+    } else if (chest.lootKind === 'gem') {
+      f.passiveGem = true;
+      if (this.isNearCamera(f.x, f.y)) {
+        this.spawnFloatingText(f.x, f.y, 'Ngọc Nội Tại +15%', '#f472b6', 11, 500);
       }
     } else if (chest.lootKind === 'weapon') {
       if (rCfg.tier > RARITY_CONFIGS[f.weaponRarity].tier) {
         f.weaponRarity = chest.rarity;
         if (this.isNearCamera(f.x, f.y)) {
-          this.spawnFloatingText(f.x, f.y, `Vũ khí ${rCfg.name}!`, rCfg.hex, 13);
+          this.spawnFloatingText(f.x, f.y, `VK ${rCfg.name}`, rCfg.hex, 11, 500);
         }
       }
     } else if (chest.lootKind === 'armor') {
@@ -1863,13 +1590,13 @@ export class Arena3DEngine {
         f.maxArmor = rCfg.armorBonus;
         f.armor = rCfg.armorBonus;
         if (this.isNearCamera(f.x, f.y)) {
-          this.spawnFloatingText(f.x, f.y, `Giáp ${rCfg.name}!`, rCfg.hex, 13);
+          this.spawnFloatingText(f.x, f.y, `Giáp ${rCfg.name}`, rCfg.hex, 11, 500);
         }
       }
     } else {
       f.potions = Math.min(3, f.potions + 1);
       if (this.isNearCamera(f.x, f.y)) {
-        this.spawnFloatingText(f.x, f.y, '+1 Bình Máu', '#34d399', 13);
+        this.spawnFloatingText(f.x, f.y, '+1 Bình Máu', '#34d399', 11, 500);
       }
     }
   }
@@ -1992,10 +1719,13 @@ export class Arena3DEngine {
   }
 
   private executeParry(defender: Fighter, attacker: Fighter): void {
+    // PERFECT TIMING = INSTANT 0s COOLDOWN RESET!
     defender.parryWindowTimer = 0;
-    defender.parryCooldown = 480;
+    defender.parryTriggeredHit = true;
+    defender.parryCooldown = 0; // Reset ngay lập tức (0 giây)!
     defender.parries++;
-    defender.parryFlashTimer = 320;
+    defender.dodgeChain++;
+    defender.parryFlashTimer = 260;
     defender.stamina = Math.min(defender.maxStamina, defender.stamina + 45);
     defender.hp = Math.min(defender.maxHp, defender.hp + 70);
     defender.lastActionIntensity += 105;
@@ -2005,6 +1735,7 @@ export class Arena3DEngine {
     attacker.staggerTimer = STAGGER_PARRY_MS;
     attacker.comboStep = 0;
 
+    // Slight shadow-step evade sideways
     const pushAngle = Math.atan2(attacker.y - defender.y, attacker.x - defender.x);
     attacker.x += Math.cos(pushAngle) * 18;
     attacker.y += Math.sin(pushAngle) * 18;
@@ -2013,11 +1744,20 @@ export class Arena3DEngine {
     const midY = (defender.y + attacker.y) * 0.5;
 
     if (this.isNearCamera(midX, midY)) {
-      this.spawnRing3D(midX, midY, 96, 0xfacc15, 300);
+      this.spawnRing3D(midX, midY, 86, 0xfacc15, 260);
       this.spawnParrySparks3D(midX, midY);
-      this.spawnFloatingText(midX, midY, 'PARRY!', '#facc15', 22);
+      const popLabel = defender.dodgeChain >= 2 ? `NÉ CHUẨN x${defender.dodgeChain}!` : 'PARRY!';
+      this.spawnFloatingText(midX, midY, popLabel, '#facc15', 14, 500);
       soundFX.playParry();
-      this.triggerShake(130, 10);
+
+      if (defender.hp / defender.maxHp < 0.25) {
+        tiktokCaster.trigger('clutch_parry', { name: defender.name });
+      } else if (defender.dodgeChain >= 2) {
+        tiktokCaster.trigger('multi_dodge', {
+          name: defender.name,
+          count: defender.dodgeChain,
+        });
+      }
     }
   }
 
@@ -2030,7 +1770,7 @@ export class Arena3DEngine {
   ): void {
     if (target.invulnerableTimer > 0) {
       if (this.isNearCamera(target.x, target.y)) {
-        this.spawnFloatingText(target.x, target.y, 'KIM CHUNG PHẢN!', '#fbbf24', 13);
+        this.spawnFloatingText(target.x, target.y, 'KIM CHUNG!', '#fbbf24', 12, 480);
       }
       if (attacker && attacker.alive && attacker.id !== target.id) {
         attacker.hp -= Math.round(rawDmg * 0.7);
@@ -2040,8 +1780,9 @@ export class Arena3DEngine {
       return;
     }
 
+    const gemMult = attacker?.passiveGem ? 1.15 : 1;
     const pierce = pierceArmor ? 0.5 : 0.1;
-    let remainingDmg = rawDmg;
+    let remainingDmg = rawDmg * gemMult;
     if (target.armor > 0) {
       const absorbed = Math.min(target.armor, remainingDmg * (1 - pierce));
       target.armor -= absorbed;
@@ -2057,19 +1798,21 @@ export class Arena3DEngine {
       target.lastAttackerId = attacker.id;
       attacker.damageDealt += finalDmg;
       attacker.lastActionIntensity += heavy ? 40 : 20;
-      if (attacker.corroded || attacker.hp < attacker.maxHp) {
-        attacker.hp = Math.min(attacker.maxHp, attacker.hp + (heavy ? 24 : 12));
+      if (attacker.corroded || attacker.passiveGem || attacker.hp < attacker.maxHp) {
+        const leech = (heavy ? 24 : 12) + (attacker.passiveGem ? 10 : 0);
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + leech);
       }
     }
     target.lastActionIntensity += 24;
 
     if (this.isNearCamera(target.x, target.y)) {
       this.spawnFloatingText(
-        target.x + (Math.random() - 0.5) * 18,
+        target.x + (Math.random() - 0.5) * 14,
         target.y,
         `-${finalDmg}`,
         heavy ? '#fb7185' : '#f8fafc',
-        heavy ? 16 : 13
+        heavy ? 13 : 11,
+        460
       );
       soundFX.playHit(heavy);
     }
@@ -2093,11 +1836,7 @@ export class Arena3DEngine {
       target.x += Math.cos(knockAngle) * (atk.knockUp ? 22 : 9);
       target.y += Math.sin(knockAngle) * (atk.knockUp ? 22 : 9);
     } else if (this.isNearCamera(target.x, target.y)) {
-      this.spawnFloatingText(target.x, target.y, 'BÁ THỂ!', '#f97316', 13);
-    }
-
-    if (atk.kind !== 'light' && this.isNearCamera(target.x, target.y)) {
-      this.triggerShake(85, 6);
+      this.spawnFloatingText(target.x, target.y, 'BÁ THỂ!', '#f97316', 11, 460);
     }
   }
 
@@ -2123,6 +1862,16 @@ export class Arena3DEngine {
         killer.weaponRarity = victim.weaponRarity;
       }
       if (victim.potions > 0) killer.potions = Math.min(3, killer.potions + 1);
+      if (victim.speedBoots) killer.speedBoots = true;
+      if (victim.passiveGem) killer.passiveGem = true;
+
+      if (this.isNearCamera(victim.x, victim.y)) {
+        if (killer.kills >= 3) {
+          tiktokCaster.trigger('kill_streak', { killer: killer.name, count: killer.kills });
+        } else {
+          tiktokCaster.trigger('kill_ambush', { killer: killer.name, victim: victim.name });
+        }
+      }
     }
 
     this.spawnRing3D(victim.x, victim.y, 68, 0xef4444, 320);
@@ -2198,12 +1947,14 @@ export class Arena3DEngine {
           continue;
         }
 
-        // PROJECTILE PARRY REFLECTION!
+        // PROJECTILE PARRY REFLECTION = INSTANT 0s COOLDOWN RESET!
         if (target.parryWindowTimer > 0) {
           target.parryWindowTimer = 0;
-          target.parryCooldown = 450;
+          target.parryTriggeredHit = true;
+          target.parryCooldown = 0; // Reset 0s!
           target.parries++;
-          target.parryFlashTimer = 300;
+          target.dodgeChain++;
+          target.parryFlashTimer = 260;
           target.hp = Math.min(target.maxHp, target.hp + 55);
           target.lastActionIntensity += 95;
 
@@ -2220,8 +1971,9 @@ export class Arena3DEngine {
           }
           if (this.isNearCamera(target.x, target.y)) {
             this.spawnParrySparks3D(target.x, target.y);
-            this.spawnFloatingText(target.x, target.y, 'PARRY PHẢN ĐẠN!', '#facc15', 16);
+            this.spawnFloatingText(target.x, target.y, 'PHẢN ĐẠN!', '#facc15', 13, 500);
             soundFX.playParry();
+            tiktokCaster.trigger('parry_reflect', { name: target.name });
           }
           continue;
         }
@@ -2373,23 +2125,13 @@ export class Arena3DEngine {
       this.camZ += (targetFighter.y + this.lookAheadZ - this.camZ) * lerp;
     }
 
-    // Camera Shake offset
-    let shakeX = 0;
-    let shakeZ = 0;
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - dtMs);
-      shakeX = (Math.random() - 0.5) * this.shakeIntensity;
-      shakeZ = (Math.random() - 0.5) * this.shakeIntensity;
-    }
-
-    // 55-degree Stylized Top-Down MOBA elevation (wide view at zoom 0.55 mobile / 0.70 PC!)
+    // ZERO Camera Shake (buttery smooth camera for viewing & recording TikTok!)
     const camHeight = 520 / this.currentZoom;
-    const camBackZ = 365 / this.currentZoom; // atan2(520, 365) = 54.9 degrees!
+    const camBackZ = 365 / this.currentZoom;
 
-    this.camera.position.set(this.camX + shakeX, camHeight, this.camZ + camBackZ + shakeZ);
-    this.camera.lookAt(this.camX + shakeX, 0, this.camZ + shakeZ);
+    this.camera.position.set(this.camX, camHeight, this.camZ + camBackZ);
+    this.camera.lookAt(this.camX, 0, this.camZ);
 
-    // Move directional shadow frustum to follow camera center for razor-sharp shadows everywhere!
     this.sunLight.position.set(this.camX + 420, 760, this.camZ + 320);
     this.sunLight.target.position.set(this.camX, 0, this.camZ);
   }
@@ -2411,11 +2153,18 @@ export class Arena3DEngine {
       }
     }
 
-    // 3. Flicker 3D Campfires
+    // 3. Flicker 3D Campfires, Flutter War Banners & Float Bamboo Fireflies
     for (let i = 0; i < this.campfireMeshes.length; i++) {
       const fl = this.campfireMeshes[i];
       const s = 0.88 + Math.sin(nowSec * 12 + i * 2) * 0.22;
       fl.scale.set(s, 0.9 + Math.cos(nowSec * 15 + i) * 0.25, s);
+    }
+    for (let i = 0; i < this.bannerMeshes.length; i++) {
+      this.bannerMeshes[i].rotation.y = Math.sin(nowSec * 3.2 + i) * 0.32;
+    }
+    for (let i = 0; i < this.fireflyMeshes.length; i++) {
+      const ff = this.fireflyMeshes[i];
+      ff.position.y = 26 + Math.sin(nowSec * 2.4 + i * 1.7) * 14;
     }
 
     // 4. Update 3D Energy Storm Wall
@@ -2487,7 +2236,7 @@ export class Arena3DEngine {
   }
 
   /**
-   * Retina HiDPI 2D Overlay: Projects 3D fighter heads onto screen for razor-sharp HP bars, names & PARRY!
+   * Retina HiDPI 2D Overlay: Sleek, compact overhead HP bars, gamer names & 0.5s PARRY! popups
    */
   private render2DOverlay(): void {
     const ctx = this.overlayCtx;
@@ -2495,7 +2244,6 @@ export class Arena3DEngine {
     const h = window.innerHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Overhead HP / Armor / Stamina Bars + Names
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
 
@@ -2509,42 +2257,39 @@ export class Arena3DEngine {
       if (sx < -50 || sx > w + 50 || sy < -50 || sy > h + 50) continue;
 
       ctx.globalAlpha = f.stealthAlpha;
-      const barW = 42;
+      const barW = 34;
       const bx = Math.round(sx - barW / 2);
-      const by = Math.round(sy - 8);
+      const by = Math.round(sy - 6);
 
-      // Bar BG
-      ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
-      ctx.fillRect(bx - 1, by - 1, barW + 2, 7);
+      // Compact thin HP/Armor/Stamina bar
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, 5.5);
 
-      // HP Fill
       const hpRatio = Math.max(0, f.hp / f.maxHp);
       ctx.fillStyle = f.isPlayer ? '#38bdf8' : hpRatio < 0.3 ? '#ef4444' : '#10b981';
-      ctx.fillRect(bx, by, barW * hpRatio, 4.5);
+      ctx.fillRect(bx, by, barW * hpRatio, 3.5);
 
-      // Armor bar on top edge
       if (f.armor > 0) {
         ctx.fillStyle = '#60a5fa';
-        ctx.fillRect(bx, by - 2, barW * Math.min(1, f.armor / Math.max(1, f.maxArmor)), 2);
+        ctx.fillRect(bx, by - 1.5, barW * Math.min(1, f.armor / Math.max(1, f.maxArmor)), 1.5);
       }
 
-      // Stamina thin line below
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(bx, by + 5.5, barW * Math.max(0, f.stamina / f.maxStamina), 2);
+      ctx.fillRect(bx, by + 4, barW * Math.max(0, f.stamina / f.maxStamina), 1.5);
 
-      // Name Label
+      // Sleek gamer nickname label
       const isFocused = f.id === this.focusedBotId;
-      const ultTag = f.ultimateId ? '★ ' : '';
+      const ultTag = f.ultimateId ? '★' : '';
       const label = f.kills > 0 ? `${ultTag}${f.name} [${f.kills}]` : `${ultTag}${f.name}`;
-      ctx.font = '700 11px ui-sans-serif, system-ui, sans-serif';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
-      ctx.strokeText(label, sx, by - 3);
-      ctx.fillStyle = f.isPlayer ? '#38bdf8' : isFocused ? '#fde047' : '#f8fafc';
-      ctx.fillText(label, sx, by - 3);
+      ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.strokeText(label, sx, by - 2);
+      ctx.fillStyle = f.isPlayer ? '#38bdf8' : isFocused ? '#fde047' : '#f1f5f9';
+      ctx.fillText(label, sx, by - 2);
     }
 
-    // 2. Floating Damage / PARRY! / Ultimate Banners
+    // Crisp 0.5s Floating Combat Texts (never covers character)
     ctx.textBaseline = 'middle';
     for (const ft of this.floatingTexts) {
       this.projVec.set(ft.x, ft.y, ft.z).project(this.camera);
@@ -2552,10 +2297,10 @@ export class Arena3DEngine {
       const sx = (this.projVec.x * 0.5 + 0.5) * w;
       const sy = (-this.projVec.y * 0.5 + 0.5) * h;
 
-      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.6);
-      ctx.font = `900 ${ft.fontSize}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(2, 6, 23, 0.95)';
+      ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.5);
+      ctx.font = `800 ${ft.fontSize}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
       ctx.strokeText(ft.msg, sx, sy);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.msg, sx, sy);
@@ -2613,6 +2358,9 @@ export class Arena3DEngine {
           staggered: foc.staggerTimer > 0,
           inBush: foc.inBush,
           corroded: foc.corroded,
+          speedBoots: foc.speedBoots,
+          passiveGem: foc.passiveGem,
+          dodgeChain: foc.dodgeChain,
           ultimateId: foc.ultimateId,
           ultimateCd: Math.max(0, foc.ultimateCooldown / 1000),
           specialCd: Math.max(0, foc.specialCooldown / 1000),

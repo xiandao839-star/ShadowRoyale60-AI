@@ -17,6 +17,8 @@ import {
   ZoomIn,
   ZoomOut,
   Sparkles,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import { Arena3DEngine } from './game/Arena3D';
 import {
@@ -27,6 +29,7 @@ import {
 } from './game/constants';
 import { HudSnapshot } from './game/types';
 import { soundFX } from './game/sound';
+import { CasterSubtitle, tiktokCaster } from './game/caster';
 
 function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -39,6 +42,8 @@ export function App() {
   const sceneRef = useRef<Arena3DEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
+  const [casterVoice, setCasterVoice] = useState(false);
+  const [subtitle, setSubtitle] = useState<CasterSubtitle | null>(null);
 
   const [showTopKills, setShowTopKills] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
@@ -98,9 +103,18 @@ export function App() {
     };
     window.addEventListener('touchstart', handleFirstTouch, { once: true, passive: true });
 
+    // Subscribe to TikTok Caster subtitles & auto-clear after 6.2s
+    tiktokCaster.setCallback((sub) => {
+      setSubtitle(sub);
+    });
+    const subCheck = setInterval(() => {
+      setSubtitle((cur) => (cur && Date.now() - cur.timestamp > 6200 ? null : cur));
+    }, 800);
+
     return () => {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('touchstart', handleFirstTouch);
+      clearInterval(subCheck);
     };
   }, []);
 
@@ -116,6 +130,12 @@ export function App() {
       sceneRef.current = null;
     };
   }, []);
+
+  const toggleCasterVoice = () => {
+    const next = !casterVoice;
+    setCasterVoice(next);
+    tiktokCaster.setVoiceEnabled(next);
+  };
 
   // 2-Finger Pinch-to-Zoom on Canvas
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -434,6 +454,21 @@ export function App() {
               )}
             </button>
 
+            {/* BLV Hài Hước (Voice) Toggle */}
+            <button
+              type="button"
+              onClick={toggleCasterVoice}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-all active:scale-95 ${
+                casterVoice
+                  ? 'bg-pink-500 text-white shadow-sm shadow-pink-500/40'
+                  : 'text-pink-300 hover:bg-slate-800'
+              }`}
+              title="Bật/Tắt giọng đọc Bình Luận Viên AI tiếng Việt hài hước"
+            >
+              {casterVoice ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+              <span className="hidden lg:inline">BLV Hài Hước</span>
+            </button>
+
             {/* Mute */}
             <button
               type="button"
@@ -668,7 +703,19 @@ export function App() {
         </>
       )}
 
-      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR (WITH ULTIMATE BADGE) === */}
+      {/* === TIKTOK / LIVESTREAM AI CASTER SUBTITLE BUBBLE === */}
+      {subtitle && !isPlayerMode && (
+        <div className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-20 w-[92vw] max-w-xl flex justify-center">
+          <div className="flex items-center gap-2 rounded-full border border-pink-500/40 bg-slate-950/85 px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-white shadow-xl backdrop-blur-md">
+            <span className="rounded-full bg-pink-500 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shrink-0">
+              🎙️ {subtitle.tag}
+            </span>
+            <span className="text-slate-100 leading-snug">{subtitle.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* === BOTTOM-CENTER: ULTRA-COMPACT FOCUSED FIGHTER BAR (WITH ULTIMATE & LOOT BADGES) === */}
       {focused && focusedClass && focusedWeaponRarity && focusedArmorRarity && (
         <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 w-[96vw] max-w-3xl">
           <div className="pointer-events-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-1 rounded-xl border border-slate-800/85 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md shadow-xl">
@@ -700,7 +747,17 @@ export function App() {
                   }}
                 >
                   <Sparkles className="h-2.5 w-2.5" />
-                  {focusedUlt.name}
+                  {focusedUlt.shortName}
+                </span>
+              )}
+              {focused.speedBoots && (
+                <span className="text-[10px]" title="Giày Tốc +18%">
+                  🥾
+                </span>
+              )}
+              {focused.passiveGem && (
+                <span className="text-[10px]" title="Ngọc Nội Tại +15%">
+                  💎
                 </span>
               )}
               {focused.corroded && (

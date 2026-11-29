@@ -7,13 +7,14 @@ import {
   UltimateId,
 } from './types';
 
-export const MAP_SIZE = 4000;
+export const MAP_SIZE = 8000;
 export const BOT_COUNT = 60;
 export const FIGHTER_RADIUS = 19;
 
-export const PARRY_WINDOW_MS = 240;
-export const PARRY_COOLDOWN_MS = 1450;
-export const STAGGER_PARRY_MS = 1200;
+export const PARRY_WINDOW_MS = 220; // 220ms Perfect Timing window!
+export const PARRY_COOLDOWN_MS = 4500; // 4.5s CD on Missed Timing (0s Reset on Perfect!)
+export const PARRY_MISS_STUMBLE_MS = 250; // 0.25s stumble on Missed Timing!
+export const STAGGER_PARRY_MS = 1100;
 export const STAGGER_LIGHT_MS = 240;
 export const STAGGER_KNOCKUP_MS = 780;
 export const DASH_DURATION_MS = 215;
@@ -21,7 +22,7 @@ export const DASH_COOLDOWN_MS = 1050;
 export const DASH_STAMINA_COST = 26;
 export const ESCAPE_COOLDOWN_MS = 25000;
 export const HEAL_DURATION_MS = 1500;
-export const HEAL_AMOUNT = 340; // Scaled for 800-1050 HP!
+export const HEAL_AMOUNT = 340;
 
 export const RARITY_ORDER: RarityId[] = ['common', 'rare', 'epic', 'legendary'];
 
@@ -341,17 +342,34 @@ export const CLASS_LIST: FighterClassId[] = [
   'tangmen',
 ];
 
-export const BOT_NAMES: string[] = [
-  'Kiếm Thánh', 'Huyết Ảnh', 'Bá Đao Vương', 'Long Thương', 'Thần Tiễn',
-  'Đường Môn Chủ', 'Bạch Hổ', 'Thanh Long', 'Chu Tước', 'Huyền Vũ',
-  'Phong Trần', 'Hàn Băng', 'Liệt Hỏa', 'U Minh', 'Thiên Sát',
-  'Độc Cô', 'Tây Môn', 'Lục Tiểu', 'Triệu Tử', 'Quan Vũ',
-  'Lữ Bố', 'Ảnh Ma', 'Tử Thần', 'Kiếm Ma', 'Đao Hoàng',
-  'Thương Thần', 'Hậu Nghệ', 'Đường Tam', 'Hắc Ưng', 'Xích Thố',
-  'Lôi Công', 'Cuồng Phong', 'Tuyết Ưng', 'Huyết Nguyệt', 'Thiên Kiếm',
-  'Ám Dạ', 'Trọng Giáp', 'Phá Quân', 'Thất Sát', 'Tham Lang',
-  'Cửu U', 'Tàn Ảnh', 'Đoạn Hồn', 'Truy Phong', 'Băng Tâm',
-  'Hỏa Kỳ Lân', 'Thiết Diện', 'Ma Tôn', 'Kiếm Tôn', 'Võ Thần',
-  'Tử Điện', 'Hắc Long', 'Bạch Liên', 'Thương Hạo', 'Linh Hồ',
-  'Ngân Thương', 'Xích Đao', 'Minh Nguyệt', 'Lãng Khách', 'Bất Bại',
+const REAL_GAMER_BASE_NAMES: string[] = [
+  'huyzzz', 'túccc', 'hausjsj', 'minh2k5', 'kaiz_vn',
+  'nampro99', 'duy_solo', 'khang_cuto', 'linh_nhi', 'thanh_bo',
+  'dat_g', 'hoang_f1', 'tuan_anh_07', 'bao_bi_bo', 'long_beo',
+  'quang_99', 'binz_k8', 'nhi_cuti', 'tung_mlem', 'phuong_xinh',
+  'kiet_pro', 'khoa_ga', 'tien_bui', 'thinh_vip', 'vinh_06',
+  'hieu_lol', 'son_fake', 'lam_dz', 'nam_thuc_dem', 'hung_trau',
+  'duc_an_hanh', 'khanh_sky', 'thao_my', 'trung_k9', 'loc_fuho',
+  'cuong_7vien', 'dat_02', 'bo_sua', 'meo_beo', 'gau_truc_vn',
+  'thien_an', 'phong_sao', 'khang_2k7', 'tai_smile', 'hoai_nam',
+  'ngoc_01', 'quynh_aka', 'duong_9x', 'toan_tay_to', 'manh_meo',
+  'hai_dang_05', 'phuc_map', 'tri_ngao', 'chau_bui', 'vy_cute',
+  'khai_dz', 'nhat_minh', 'bui_doi_08', 'tam_tit', 'vjp_pro_60',
 ];
+
+export function generateRealGamerNames(count: number): string[] {
+  const pool = [...REAL_GAMER_BASE_NAMES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const suffixes = ['', '', '', 'zz', '_vn', '99', '2k6', '07', '_pro', 'kk'];
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const base = pool[i % pool.length];
+    const suf = i < pool.length ? '' : suffixes[i % suffixes.length];
+    out.push(`${base}${suf}`);
+  }
+  return out;
+}
+
