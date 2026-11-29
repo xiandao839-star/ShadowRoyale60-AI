@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import Phaser from 'phaser';
 import {
   Eye,
   Gamepad2,
@@ -19,7 +18,7 @@ import {
   ZoomOut,
   Sparkles,
 } from 'lucide-react';
-import { ArenaScene } from './game/ArenaScene';
+import { Arena3DEngine } from './game/Arena3D';
 import {
   CLASS_CONFIGS,
   MAP_SIZE,
@@ -37,8 +36,7 @@ function formatTime(sec: number): string {
 
 export function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const gameRef = useRef<Phaser.Game | null>(null);
-  const sceneRef = useRef<ArenaScene | null>(null);
+  const sceneRef = useRef<Arena3DEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [muted, setMuted] = useState(false);
 
@@ -49,7 +47,7 @@ export function App() {
 
   // Pinch Zoom tracking
   const pinchDistRef = useRef<number | null>(null);
-  const pinchStartZoomRef = useRef<number>(0.92);
+  const pinchStartZoomRef = useRef<number>(0.65);
 
   // Virtual Joystick (Player Mode only)
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
@@ -81,10 +79,7 @@ export function App() {
       const portrait = h > w && w < 920;
       setIsPortraitMobile(portrait);
       if (!portrait) setDismissPortraitWarn(false);
-
-      if (gameRef.current) {
-        gameRef.current.scale.resize(w, h);
-      }
+      sceneRef.current?.handleResize();
     };
 
     handleResize();
@@ -94,7 +89,6 @@ export function App() {
       setTimeout(handleResize, 350);
     });
 
-    // Auto-trigger Fullscreen on first user touch on mobile
     const handleFirstTouch = () => {
       if (autoFullscreenDoneRef.current) return;
       autoFullscreenDoneRef.current = true;
@@ -112,35 +106,13 @@ export function App() {
 
   useEffect(() => {
     if (!mountRef.current) return;
-
-    const scene = new ArenaScene();
-    sceneRef.current = scene;
-    scene.setHudCallback((snap) => {
+    const engine = new Arena3DEngine(mountRef.current, (snap) => {
       setHud(snap);
     });
-
-    const game = new Phaser.Game({
-      type: Phaser.AUTO,
-      parent: mountRef.current,
-      width: window.innerWidth,
-      height: window.innerHeight,
-      backgroundColor: '#070b14',
-      scale: {
-        mode: Phaser.Scale.RESIZE,
-        width: window.innerWidth,
-        height: window.innerHeight,
-      },
-      fps: {
-        target: 60,
-        forceSetTimeOut: false,
-      },
-      scene: [scene],
-    });
-    gameRef.current = game;
+    sceneRef.current = engine;
 
     return () => {
-      game.destroy(true);
-      gameRef.current = null;
+      engine.destroy();
       sceneRef.current = null;
     };
   }, []);
