@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Water } from 'three/examples/jsm/objects/Water.js';
 import { MAP_SIZE } from './constants';
 import { loadPropGLB } from './glbAssets';
 import { BridgeRect, Bush, Campfire, Obstacle, RiverSegment, WaterPool } from './types';
@@ -13,6 +14,7 @@ export interface BuiltWorldRefs {
   campfireMeshes: THREE.Mesh[];
   bannerMeshes: THREE.Mesh[];
   fireflyMeshes: THREE.Mesh[];
+  waters: Water[];
   obstacles: Obstacle[];
   bushes: Bush[];
   waterPools: WaterPool[];
@@ -487,72 +489,154 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   diffTex.anisotropy = Math.min(8, maxAnisotropy);
   diffTex.colorSpace = THREE.SRGBColorSpace;
 
-  // Vertex-Color Multi-Biome Blended Base Terrain (ZERO brick / ZERO checkered squares!)
-  const terrainGeo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, 96, 96);
+  // 3D Multi-Octave Value Noise Heightfield (Perimeter Mountains + Sunken Riverbed + Flat Combat Zones!)
+  const hash2 = (ix: number, iz: number) => {
+    const s = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+  const vNoise = (x: number, z: number) => {
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    const fx = x - ix;
+    const fz = z - iz;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uz = fz * fz * (3 - 2 * fz);
+    const a = hash2(ix, iz);
+    const b = hash2(ix + 1, iz);
+    const c = hash2(ix, iz + 1);
+    const d = hash2(ix + 1, iz + 1);
+    return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+  };
+  const fbm = (x: number, z: number) =>
+    vNoise(x, z) * 0.55 + vNoise(x * 2.03, z * 2.03) * 0.3 + vNoise(x * 4.11, z * 4.11) * 0.15;
+
+  const terrainGeo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, 160, 160);
   const posAttr = terrainGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
   const cMoss = new THREE.Color('#4d7c46');
   const cSnow = new THREE.Color('#e2eef3');
   const cSand = new THREE.Color('#d8b47c');
+  const cRock = new THREE.Color('#64748b');
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
-    // PlaneGeometry lies in XY before rotateX(-PI/2): x in [-8000..8000], y in [-8000..8000]
     const wx = posAttr.getX(i) + MAP_SIZE / 2;
     const wz = -posAttr.getY(i) + MAP_SIZE / 2;
 
-    const snowDist = Math.hypot(wx - 4200, wz - 2800);
-    const snowW = Math.max(0, Math.min(1, 1 - (snowDist - 1200) / 5200));
+    // 1. Perimeter Mountain Ridges (outside radius 6600 from center, never blocking combat zones!)
+    const distFromCenter = Math.hypot(wx - MAP_SIZE / 2, wz - MAP_SIZE / 2);
+    const edgeFactor = Math.max(0, Math.min(1, (distFromCenter - 6700) / 1400));
+    const nVal = fbm(wx * 0.00055, wz * 0.00055);
+    let elev = edgeFactor * edgeFactor * (140 + nVal * 260);
 
+    // 2. Gentle Desert Dune Ripples in far SE corner (outside combat paths)
     const sandDist = Math.hypot(wx - 12600, wz - 11800);
     const sandW = Math.max(0, Math.min(1, 1 - (sandDist - 1200) / 5600));
+    if (sandW > 0.35 && distFromCenter > 2600) {
+      elev += Math.sin(wx * 0.004 + wz * 0.0025) * 10 * sandW * Math.min(1, (distFromCenter - 2600) / 1500);
+    }
+
+    // 3. Carve Sunken Riverbed along RIVER_WAYPOINTS (except around Central Arena)
+    let minRiverDist = Infinity;
+    for (let r = 0; r < RIVER_WAYPOINTS.length - 1; r++) {
+      const [x1, y1] = RIVER_WAYPOINTS[r];
+      const [x2, y2] = RIVER_WAYPOINTS[r + 1];
+      const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((wx - x1) * (x2 - x1) + (wz - y1) * (y2 - y1)) / l2)) : 0;
+      const d = Math.hypot(wx - (x1 + t * (x2 - x1)), wz - (y1 + t * (y2 - y1)));
+      if (d < minRiverDist) minRiverDist = d;
+    }
+    if (minRiverDist < 235 && distFromCenter > 1800) {
+      const riverDepth = (1 - minRiverDist / 235) * 34;
+      elev -= riverDepth;
+    }
+
+    // Keep Central Arena & main fighting grounds flat at y = 0
+    if (distFromCenter < 2200) elev = 0;
+    posAttr.setZ(i, elev); // Z becomes world +Y after rotateX(-PI/2)
+
+    // Biome Vertex Color Blending
+    const snowDist = Math.hypot(wx - 4200, wz - 2800);
+    const snowW = Math.max(0, Math.min(1, 1 - (snowDist - 1200) / 5200));
 
     tmpCol.copy(cMoss);
     if (snowW > 0) tmpCol.lerp(cSnow, snowW * snowW * (3 - 2 * snowW));
     if (sandW > 0) tmpCol.lerp(cSand, sandW * sandW * (3 - 2 * sandW));
+    if (elev > 90 && snowW < 0.3) tmpCol.lerp(cRock, Math.min(0.75, (elev - 90) / 180));
 
     colors[i * 3] = tmpCol.r;
     colors[i * 3 + 1] = tmpCol.g;
     colors[i * 3 + 2] = tmpCol.b;
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
 
-  // Procedural High-Res Bump & Micro-Detail Texture (snow crystals, grass tufts, dune ripples!)
-  const detailC = document.createElement('canvas');
-  detailC.width = 512;
-  detailC.height = 512;
-  const dctx = detailC.getContext('2d')!;
-  dctx.fillStyle = '#c8c8c8';
-  dctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 3200; i++) {
-    const dx = (i * 197 + 29) % 512;
-    const dy = (i * 353 + 71) % 512;
-    dctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(65,65,65,0.24)';
-    dctx.beginPath();
-    dctx.arc(dx, dy, 2 + (i % 5), 0, Math.PI * 2);
-    dctx.fill();
+  // Procedural PBR Micro-Detail, Tangent-Space NormalMap & RoughnessMap (generated once!)
+  const pSize = 512;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = pSize;
+  hCanvas.height = pSize;
+  const hctx = hCanvas.getContext('2d')!;
+  hctx.fillStyle = '#c8c8c8';
+  hctx.fillRect(0, 0, pSize, pSize);
+  for (let i = 0; i < 3600; i++) {
+    const dx = (i * 197 + 29) % pSize;
+    const dy = (i * 353 + 71) % pSize;
+    hctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.3)' : 'rgba(55,55,55,0.26)';
+    hctx.beginPath();
+    hctx.arc(dx, dy, 2 + (i % 5), 0, Math.PI * 2);
+    hctx.fill();
   }
-  dctx.strokeStyle = 'rgba(90,90,90,0.22)';
-  dctx.lineWidth = 2;
-  for (let y = 16; y < 512; y += 32) {
-    dctx.beginPath();
-    dctx.moveTo(0, y);
-    dctx.bezierCurveTo(170, y - 10, 340, y + 10, 512, y);
-    dctx.stroke();
+  hctx.strokeStyle = 'rgba(85,85,85,0.24)';
+  hctx.lineWidth = 2;
+  for (let y = 16; y < pSize; y += 32) {
+    hctx.beginPath();
+    hctx.moveTo(0, y);
+    hctx.bezierCurveTo(170, y - 10, 340, y + 10, pSize, y);
+    hctx.stroke();
   }
-  const detailTex = new THREE.CanvasTexture(detailC);
+
+  // Compute real RGB Tangent-Space NormalMap from height canvas
+  const hData = hctx.getImageData(0, 0, pSize, pSize).data;
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = pSize;
+  nCanvas.height = pSize;
+  const nctx = nCanvas.getContext('2d')!;
+  const nImg = nctx.createImageData(pSize, pSize);
+  const nd = nImg.data;
+  const sampleH = (x: number, y: number) => hData[(((y + pSize) % pSize) * pSize + ((x + pSize) % pSize)) * 4] / 255;
+  for (let y = 0; y < pSize; y++) {
+    for (let x = 0; x < pSize; x++) {
+      const dx = (sampleH(x + 1, y) - sampleH(x - 1, y)) * 2.4;
+      const dy = (sampleH(x, y + 1) - sampleH(x, y - 1)) * 2.4;
+      const idx = (y * pSize + x) * 4;
+      nd[idx] = Math.round((-dx * 0.5 + 0.5) * 255);
+      nd[idx + 1] = Math.round((-dy * 0.5 + 0.5) * 255);
+      nd[idx + 2] = 240;
+      nd[idx + 3] = 255;
+    }
+  }
+  nctx.putImageData(nImg, 0, 0);
+
+  const detailTex = new THREE.CanvasTexture(hCanvas);
   detailTex.wrapS = THREE.RepeatWrapping;
   detailTex.wrapT = THREE.RepeatWrapping;
   detailTex.repeat.set(34, 34);
   detailTex.anisotropy = Math.min(8, maxAnisotropy);
+
+  const normalTex = new THREE.CanvasTexture(nCanvas);
+  normalTex.wrapS = THREE.RepeatWrapping;
+  normalTex.wrapT = THREE.RepeatWrapping;
+  normalTex.repeat.set(34, 34);
 
   const ground = new THREE.Mesh(
     terrainGeo,
     new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: detailTex,
-      bumpMap: detailTex,
-      bumpScale: 3.5,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(1.8, 1.8),
+      roughnessMap: detailTex,
       roughness: 0.88,
       metalness: 0.04,
     })
@@ -561,21 +645,21 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
 
-  // River, roads & landmark overlay layer on top of textured 3-biome terrain
+  // River, roads & landmark overlay layer on top of textured 3D terrain
   const overlayMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
     new THREE.MeshStandardMaterial({
       map: diffTex,
-      bumpMap: detailTex,
-      bumpScale: 2.2,
+      normalMap: normalTex,
+      normalScale: new THREE.Vector2(1.1, 1.1),
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.72,
       roughness: 0.86,
       metalness: 0.03,
       depthWrite: false,
     })
   );
-  overlayMesh.position.z = 0.25;
+  overlayMesh.position.z = 0.28;
   overlayMesh.receiveShadow = true;
   ground.add(overlayMesh);
 
@@ -602,6 +686,7 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   const bridges: BridgeRect[] = [];
   const riverSegments: RiverSegment[] = [];
   const chestSpots: ChestSpot[] = [];
+  const waters: Water[] = [];
 
   let obsSeq = 1;
   let bushSeq = 1;
@@ -617,7 +702,7 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   const roofTex = createRedRoofTileTexture();
   const stoneTex = createSunlitStoneTexture();
 
-  // === MULTI-TIERED 3D IVORY-GREY GRANITE BAGUA ARENA (#d6d3cb) & JADE LOTUS POND (#2dd4bf) ===
+  // === MULTI-TIERED 3D IVORY-GREY GRANITE BAGUA ARENA (#d6d3cb) & REAL REFLECTIVE WATER (Water.js) ===
   const arenaGroup = new THREE.Group();
   arenaGroup.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   worldGroup.add(arenaGroup);
@@ -626,7 +711,6 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   const waterNorm = pbrLoader.load('/textures/waternormals.jpg');
   waterNorm.wrapS = THREE.RepeatWrapping;
   waterNorm.wrapT = THREE.RepeatWrapping;
-  waterNorm.repeat.set(4, 4);
 
   // Carved Ivory-Grey Granite Slab Texture (#d6d3cb) with subtle concentric Bagua rings
   const granC = document.createElement('canvas');
@@ -671,15 +755,6 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     roughness: 0.88,
     metalness: 0.04,
   });
-  const jadeWaterMat = new THREE.MeshStandardMaterial({
-    color: 0x2dd4bf,
-    normalMap: waterNorm,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    emissive: 0x0d9488,
-    emissiveIntensity: 0.25,
-    roughness: 0.14,
-    metalness: 0.35,
-  });
 
   // Tier 1: Outer Stepped Base (radius 1380)
   const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(1380, 1440, 8, 8), stepMat);
@@ -708,16 +783,43 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   baguaRing.position.y = 14.5;
   arenaGroup.add(baguaRing);
 
-  // Center Jade Lotus Pond (Reflective Water Normal Map)
+  // Center Jade Lotus Pond — Real Reflective Animated Water (three/examples/jsm/objects/Water.js)
   const pondRim = new THREE.Mesh(new THREE.TorusGeometry(275, 18, 8, 28), stepMat);
   pondRim.rotation.x = Math.PI / 2;
   pondRim.position.y = 14;
   arenaGroup.add(pondRim);
 
-  const pondWater = new THREE.Mesh(new THREE.CircleGeometry(268, 28), jadeWaterMat);
+  const sunDir = new THREE.Vector3(0.55, 0.85, 0.42).normalize();
+  const pondWater = new Water(new THREE.CircleGeometry(268, 28), {
+    textureWidth: 256,
+    textureHeight: 256,
+    waterNormals: waterNorm,
+    sunDirection: sunDir,
+    sunColor: 0xfff0d4,
+    waterColor: 0x14b8a6,
+    distortionScale: 3.2,
+    fog: false,
+  });
   pondWater.rotation.x = -Math.PI / 2;
   pondWater.position.y = 14.4;
   arenaGroup.add(pondWater);
+  waters.push(pondWater);
+
+  // Reflective Real Water Plane over Hồ Sen & Sunken River Basin (8000, 5150)
+  const lotusLakeWater = new Water(new THREE.CircleGeometry(1120, 32), {
+    textureWidth: 256,
+    textureHeight: 256,
+    waterNormals: waterNorm,
+    sunDirection: sunDir,
+    sunColor: 0xfff0d4,
+    waterColor: 0x0e7490,
+    distortionScale: 3.6,
+    fog: false,
+  });
+  lotusLakeWater.rotation.x = -Math.PI / 2;
+  lotusLakeWater.position.set(8000, 0.65, 5150);
+  worldGroup.add(lotusLakeWater);
+  waters.push(lotusLakeWater);
 
   // 3D Lotus Pads & Pink Blossoms in Center Pond
   const padMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.65 });
@@ -1149,6 +1251,7 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     campfireMeshes,
     bannerMeshes,
     fireflyMeshes,
+    waters,
     obstacles,
     bushes,
     waterPools,

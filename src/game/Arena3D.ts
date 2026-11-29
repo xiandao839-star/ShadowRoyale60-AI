@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Water } from 'three/examples/jsm/objects/Water.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -156,6 +157,7 @@ export class Arena3DEngine {
   private campfireMeshes: THREE.Mesh[] = [];
   private bannerMeshes: THREE.Mesh[] = [];
   private fireflyMeshes: THREE.Mesh[] = [];
+  private waterMeshes: Water[] = [];
 
   private obstacles: Obstacle[] = [];
   private bushes: Bush[] = [];
@@ -221,6 +223,10 @@ export class Arena3DEngine {
   private rafId = 0;
   private lastFrameTime = 0;
   private hitStopTimer = 0;
+  private cameraShakeTimer = 0;
+  private ultDarkenTimer = 0;
+  private daySkyColor = new THREE.Color(0x87ceeb);
+  private ultSkyColor = new THREE.Color(0x1e293b);
   private hudEmitTimer = 0;
   private onHudUpdate: (snap: HudSnapshot) => void;
   private winnerSnapshot: HudSnapshot['winner'] = null;
@@ -317,16 +323,16 @@ export class Arena3DEngine {
     this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Crisp Daylight Selective Bloom (high threshold 0.90 so ground stays crisp & vibrant!)
+    // 5B. Selective Explosive VFX Bloom (strength 1.1, radius 0.4, threshold 0.82)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.34,
-      0.32,
-      0.9
+      1.1,
+      0.4,
+      0.82
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -662,6 +668,8 @@ export class Arena3DEngine {
     this.matchTimeSec = 0;
     this.ambientCasterTimer = 0;
     this.hitStopTimer = 0;
+    this.cameraShakeTimer = 0;
+    this.ultDarkenTimer = 0;
 
     // 1. Build 16,000x16,000 Bright Daylight Terrain (River, 4 Bridges, 24 Open Houses, Mountains!)
     const built = populateWorldArchitecture3D(this.worldGroup);
@@ -673,6 +681,7 @@ export class Arena3DEngine {
     this.campfireMeshes = built.campfireMeshes;
     this.bannerMeshes = built.bannerMeshes;
     this.fireflyMeshes = built.fireflyMeshes;
+    this.waterMeshes = built.waters;
 
     // 2. ECCENTRIC RANDOM MULTI-ZONE STORM (Bo #1 = 8000px covering whole map, Final >= 3500px off-center!)
     const finalCandidates = [
@@ -1412,6 +1421,25 @@ export class Arena3DEngine {
     this.fxGroup.add(scorch);
     this.slashes3D.push({ mesh: scorch, life: 420, maxLife: 420 });
 
+    // Glowing Molten Lava Fissure (vết nứt dung nham phát sáng rực lửa!)
+    const lavaCrack = new THREE.Mesh(
+      new THREE.RingGeometry(bigRange * 0.62, bigRange * 0.74, 18, 1, -arcRad * 0.34, arcRad * 0.68),
+      new THREE.MeshBasicMaterial({
+        color: 0xff5500,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    lavaCrack.rotation.x = -Math.PI / 2;
+    lavaCrack.rotation.z = -angle;
+    lavaCrack.position.set(x, 2.8, y);
+    lavaCrack.renderOrder = 22;
+    this.fxGroup.add(lavaCrack);
+    this.slashes3D.push({ mesh: lavaCrack, life: 460, maxLife: 460 });
+
     const sparkMat = new THREE.MeshBasicMaterial({ color });
     for (let i = 0; i < 12; i++) {
       const a = angle + (Math.random() - 0.5) * arcRad;
@@ -1673,37 +1701,58 @@ export class Arena3DEngine {
     if (this.isNearCamera(f.x, f.y)) {
       this.spawnFloatingText(f.x, f.y, `★ ${ult.name}`, ult.hex, 14, 720);
       soundFX.playParry();
-      // Cột Sáng Thiên Địa & Pháp Trận Khổng Lồ trên mặt đất!
+      this.cameraShakeTimer = 320;
+      this.ultDarkenTimer = 950;
+
+      // Cột Sáng Thiên Địa & Pháp Trận Bát Quái Khổng Lồ (240px) xoay rực rỡ trên mặt đất!
       const pillar = new THREE.Mesh(
-        new THREE.CylinderGeometry(18, 42, 420, 16, 1, true),
+        new THREE.CylinderGeometry(22, 48, 460, 16, 1, true),
         new THREE.MeshBasicMaterial({
           color: ult.color,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.78,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      pillar.position.set(f.x, 210, f.y);
+      pillar.position.set(f.x, 230, f.y);
       this.fxGroup.add(pillar);
-      this.slashes3D.push({ mesh: pillar, life: 420, maxLife: 420 });
+      this.slashes3D.push({ mesh: pillar, life: 480, maxLife: 480 });
 
       const formation = new THREE.Mesh(
-        new THREE.RingGeometry(95, 165, 28),
+        new THREE.RingGeometry(150, 240, 8),
         new THREE.MeshBasicMaterial({
           color: ult.color,
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.94,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
       formation.rotation.x = -Math.PI / 2;
-      formation.position.set(f.x, 4, f.y);
+      formation.position.set(f.x, 4.5, f.y);
+      formation.userData.spinZ = 2.6;
       this.fxGroup.add(formation);
-      this.slashes3D.push({ mesh: formation, life: 520, maxLife: 520 });
+      this.slashes3D.push({ mesh: formation, life: 720, maxLife: 720 });
+
+      const innerFormation = new THREE.Mesh(
+        new THREE.RingGeometry(75, 130, 6),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.88,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      innerFormation.rotation.x = -Math.PI / 2;
+      innerFormation.position.set(f.x, 5.2, f.y);
+      innerFormation.userData.spinZ = -3.8;
+      this.fxGroup.add(innerFormation);
+      this.slashes3D.push({ mesh: innerFormation, life: 680, maxLife: 680 });
     }
     if (this.isFocusedCombat(f.id)) {
       this.hitStopTimer = 30; // 30ms Hit-stop cực kỳ uy lực!
@@ -2755,11 +2804,54 @@ export class Arena3DEngine {
               this.spawnRing3D(fx, fy, 62, 0xfacc15, 280);
             }
           } else if (wClass === 'spear') {
-            // Swirling Ice-Water Dragon Spiral Thrust!
+            // Swirling 3D Ice-Dragon Spiral Thrust + Erupting 3D Ice Spikes Cluster!
             this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0x0ea5e9);
             const tipX = attacker.x + Math.cos(atk.angle) * atk.range;
             const tipY = attacker.y + Math.sin(atk.angle) * atk.range;
-            this.spawnRing3D(tipX, tipY, 64, 0x67e8f9, 260);
+            this.spawnRing3D(tipX, tipY, 72, 0x67e8f9, 300);
+
+            // 3D Ice-Dragon Spiral Torus Rings along the thrust path
+            const spiralMat = new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.9,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            for (let s = 1; s <= 3; s++) {
+              const frac = s / 3.4;
+              const rx = attacker.x + Math.cos(atk.angle) * (atk.range * frac);
+              const ry = attacker.y + Math.sin(atk.angle) * (atk.range * frac);
+              const spiral = new THREE.Mesh(
+                new THREE.TorusGeometry(14 + s * 6, 2.6, 6, 16),
+                spiralMat
+              );
+              spiral.position.set(rx, 30, ry);
+              spiral.rotation.y = -atk.angle + Math.PI / 2;
+              spiral.userData.spinZ = 8.0 * (s % 2 === 0 ? 1 : -1);
+              this.fxGroup.add(spiral);
+              this.slashes3D.push({ mesh: spiral, life: 300, maxLife: 300 });
+            }
+
+            // Cluster of 5 Erupting 3D Ice Spikes bursting from the ground!
+            const iceMat = new THREE.MeshBasicMaterial({
+              color: 0x67e8f9,
+              transparent: true,
+              opacity: 0.92,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            for (let k = 0; k < 5; k++) {
+              const a = (k / 5) * Math.PI * 2 + atk.angle;
+              const dist = k === 0 ? 0 : 22 + (k % 2) * 14;
+              const h = k === 0 ? 64 : 38 + (k % 3) * 10;
+              const spike = new THREE.Mesh(new THREE.ConeGeometry(8.5, h, 5), iceMat);
+              spike.position.set(tipX + Math.cos(a) * dist, h * 0.45, tipY + Math.sin(a) * dist);
+              spike.rotation.z = k === 0 ? 0 : -Math.cos(a) * 0.25;
+              spike.rotation.x = k === 0 ? 0 : Math.sin(a) * 0.25;
+              this.fxGroup.add(spike);
+              this.slashes3D.push({ mesh: spike, life: 420, maxLife: 420 });
+            }
           } else if (wClass === 'monk') {
             // Cột sét vàng Hàng Ma Thiết Trượng!
             this.spawnSlash3D(attacker.x, attacker.y, atk.angle, atk.arcRad, atk.range, 0xfacc15);
@@ -3338,8 +3430,17 @@ export class Arena3DEngine {
     const camHeight = 415 / this.currentZoom;
     const camBackZ = 420 / this.currentZoom;
 
-    this.camera.position.set(this.camX, camHeight, this.camZ + camBackZ);
-    this.camera.lookAt(this.camX, 32, this.camZ);
+    let shakeX = 0;
+    let shakeZ = 0;
+    if (this.cameraShakeTimer > 0) {
+      this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dtMs);
+      const amp = (this.cameraShakeTimer / 320) * 14;
+      shakeX = (Math.random() - 0.5) * amp;
+      shakeZ = (Math.random() - 0.5) * amp;
+    }
+
+    this.camera.position.set(this.camX + shakeX, camHeight, this.camZ + camBackZ + shakeZ);
+    this.camera.lookAt(this.camX + shakeX * 0.4, 32, this.camZ + shakeZ * 0.4);
 
     this.sunLight.position.set(this.camX + 420, 760, this.camZ + 320);
     this.sunLight.target.position.set(this.camX, 0, this.camZ);
@@ -3353,6 +3454,29 @@ export class Arena3DEngine {
     // 1. Update 60 Rigged 3D GLB Warriors (Frustum Culling + 60Hz/4-Group Mixer Throttling)
     const animDtSec = Math.min(dtMs / 1000, 0.05);
     this.updateWeather3D(animDtSec, nowSec);
+
+    // Animate Real Reflective Water Waves (Water.js)
+    for (const w of this.waterMeshes) {
+      if (w.material?.uniforms?.['time']) {
+        w.material.uniforms['time'].value += animDtSec * 0.7;
+      }
+    }
+
+    // Brief Dramatic Sky Darkening during Ultimates (Vạn Kiếm Quy Tông / Lôi Đình)
+    if (this.ultDarkenTimer > 0) {
+      this.ultDarkenTimer = Math.max(0, this.ultDarkenTimer - dtMs);
+      const t = Math.min(1, this.ultDarkenTimer / 450);
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.copy(this.daySkyColor).lerp(this.ultSkyColor, t * 0.65);
+      }
+      this.sunLight.intensity = 1.35 - t * 0.52;
+    } else if (this.sunLight.intensity < 1.34) {
+      this.sunLight.intensity = 1.35;
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.copy(this.daySkyColor);
+      }
+    }
+
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
       if (rig) {
@@ -3411,7 +3535,7 @@ export class Arena3DEngine {
       this.stormTargetRing.scale.set(leadZ.targetRadius, leadZ.targetRadius, 1);
     }
 
-    // 5. Update 3D Slashes
+    // 5. Update 3D Slashes, Lava Cracks, Ice Spikes & Rotating Bagua Formations
     for (let i = this.slashes3D.length - 1; i >= 0; i--) {
       const s = this.slashes3D[i];
       s.life -= dtMs;
@@ -3419,7 +3543,10 @@ export class Arena3DEngine {
         this.fxGroup.remove(s.mesh);
         this.slashes3D.splice(i, 1);
       } else {
-        (s.mesh.material as THREE.MeshBasicMaterial).opacity = (s.life / s.maxLife) * 0.85;
+        if (s.mesh.userData.spinZ) {
+          s.mesh.rotation.z += s.mesh.userData.spinZ * animDtSec;
+        }
+        (s.mesh.material as THREE.MeshBasicMaterial).opacity = (s.life / s.maxLife) * 0.9;
       }
     }
 
