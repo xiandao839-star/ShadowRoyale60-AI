@@ -6,7 +6,7 @@ export type FighterClassId =
   | 'archer'
   | 'tangmen';
 
-export type RarityId = 'common' | 'rare' | 'epic' | 'legendary';
+export type RarityId = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
 
 export type UltimateId = 'van_kiem' | 'loi_dinh' | 'kim_chung' | 'bao_tien';
 
@@ -155,7 +155,7 @@ export interface Fighter {
   lastAttackerId: number | null;
   walkPhase: number;
 
-  // AI brain state
+  // AI brain state + 4s Combat Aggro Memory (bush chase!)
   isPlayer: boolean;
   aiIntention: string;
   aiTargetId: number | null;
@@ -164,6 +164,10 @@ export interface Fighter {
   aiSkillLevel: number;
   aiWanderAngle: number;
   aiAggroTimer: number;
+  lastEnemyId: number | null;
+  lastEnemyX: number;
+  lastEnemyY: number;
+  aggroMemoryTimer: number;
 }
 
 export interface Obstacle {

@@ -32,6 +32,7 @@ export interface AIActions {
   triggerEscape: (f: Fighter) => void;
   startHeal: (f: Fighter) => void;
   triggerUltimate: (f: Fighter, angle: number) => void;
+  onBushChase?: (bot: Fighter) => void;
 }
 
 function distSq(ax: number, ay: number, bx: number, by: number): number {
@@ -129,6 +130,14 @@ export function updateBotAI(
   }
 
   const enemyDist = nearestEnemy ? Math.sqrt(nearestEnemyDistSq) : Infinity;
+
+  // Refresh 4-second Combat Aggro Memory whenever a visible enemy is locked on
+  if (nearestEnemy) {
+    bot.lastEnemyId = nearestEnemy.id;
+    bot.lastEnemyX = nearestEnemy.x;
+    bot.lastEnemyY = nearestEnemy.y;
+    bot.aggroMemoryTimer = 4000;
+  }
 
   // === PRIORITY 1: REACTIVE MELEE DEFENSE (PARRY / DASH) ===
   if (
@@ -444,6 +453,52 @@ export function updateBotAI(
       actions.startAttack(bot, kind, angleToEnemy);
     }
     return;
+  }
+
+  // === PRIORITY 7B: 4-SECOND COMBAT AGGRO MEMORY (BUSH CHASE & BLIND SLASH!) ===
+  if (bot.aggroMemoryTimer > 0 && bot.lastEnemyId !== null) {
+    const remembered = world.fighters.find((f) => f.id === bot.lastEnemyId && f.alive);
+    if (!remembered) {
+      bot.aggroMemoryTimer = 0;
+      bot.lastEnemyId = null;
+    } else {
+      const dx = bot.lastEnemyX - bot.x;
+      const dy = bot.lastEnemyY - bot.y;
+      const distToMem = Math.hypot(dx, dy);
+      const chaseAngle = Math.atan2(dy, dx);
+      bot.facing = chaseAngle;
+      bot.aiTargetId = bot.lastEnemyId;
+
+      const probeRange = cfg.isRanged ? 240 : cfg.range + 26;
+      if (distToMem <= probeRange) {
+        bot.vx = Math.cos(chaseAngle) * moveSpd * 0.55;
+        bot.vy = Math.sin(chaseAngle) * moveSpd * 0.55;
+        bot.aiIntention = 'Chém mò bụi cỏ!';
+        // Unleash AOE / Special / Heavy probe slash into the bush to flush enemy out
+        const probeKind: AttackKind =
+          bot.specialCooldown <= 0
+            ? 'special'
+            : Math.random() < 0.65
+            ? 'heavy'
+            : 'light';
+        actions.startAttack(bot, probeKind, chaseAngle);
+        actions.onBushChase?.(bot);
+        if (distToMem < 26) {
+          // Reached last known spot & swept it; reduce remaining timer slightly
+          bot.aggroMemoryTimer = Math.min(bot.aggroMemoryTimer, 900);
+        }
+        return;
+      }
+
+      // Charge straight into the bush where the target vanished!
+      bot.vx = Math.cos(chaseAngle) * moveSpd * 1.04;
+      bot.vy = Math.sin(chaseAngle) * moveSpd * 1.04;
+      bot.aiIntention = 'Truy đuổi bụi cỏ!';
+      if (distToMem > 150 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST + 15) {
+        actions.triggerDash(bot, chaseAngle);
+      }
+      return;
+    }
   }
 
   // Roam toward safe zone

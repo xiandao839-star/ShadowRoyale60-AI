@@ -24,7 +24,7 @@ export const ESCAPE_COOLDOWN_MS = 25000;
 export const HEAL_DURATION_MS = 1500;
 export const HEAL_AMOUNT = 340;
 
-export const RARITY_ORDER: RarityId[] = ['common', 'rare', 'epic', 'legendary'];
+export const RARITY_ORDER: RarityId[] = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 
 export const RARITY_CONFIGS: Record<RarityId, RarityConfig> = {
   common: {
@@ -62,6 +62,15 @@ export const RARITY_CONFIGS: Record<RarityId, RarityConfig> = {
     damageMult: 1.62,
     armorBonus: 520,
     tier: 4,
+  },
+  mythic: {
+    id: 'mythic',
+    name: 'Đỏ',
+    color: 0xef4444,
+    hex: '#ef4444',
+    damageMult: 1.9,
+    armorBonus: 680,
+    tier: 5,
   },
 };
 

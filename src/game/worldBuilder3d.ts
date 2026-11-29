@@ -249,12 +249,29 @@ export function buildDetailedGroundMesh(
   ctx.arc(cx, cy + yyR / 2, yyR * 0.14, 0, Math.PI * 2);
   ctx.fill();
 
+  // Wildflowers scattered across meadow grass
+  const flowerColors = ['#fef08a', '#f9a8d4', '#e0f2fe', '#fdba74'];
+  for (let i = 0; i < 420; i++) {
+    const fx = (i * 547) % texSize;
+    const fy = (i * 911) % texSize;
+    ctx.fillStyle = flowerColors[i % flowerColors.length];
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = maxAnisotropy;
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
-    new THREE.MeshStandardMaterial({ map: texture, roughness: 0.88, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      map: texture,
+      bumpMap: texture,
+      bumpScale: 2.2,
+      roughness: 0.86,
+      metalness: 0.06,
+    })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);

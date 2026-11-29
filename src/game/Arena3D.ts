@@ -83,6 +83,12 @@ interface Lightning3D {
   maxLife: number;
 }
 
+interface Afterimage3D {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+}
+
 function wrapAngle(a: number): number {
   let r = a;
   while (r > Math.PI) r -= Math.PI * 2;
@@ -132,6 +138,7 @@ export class Arena3DEngine {
   private rings3D: Ring3D[] = [];
   private sparks3D: Spark3D[] = [];
   private lightnings3D: Lightning3D[] = [];
+  private afterimages3D: Afterimage3D[] = [];
   private floatingTexts: FloatingText2D[] = [];
   private killFeed: HudSnapshot['killFeed'] = [];
   private killFeedSeq = 1;
@@ -171,9 +178,10 @@ export class Arena3DEngine {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private projVec = new THREE.Vector3();
 
-  // Loop & HUD
+  // Loop, Hit-Stop (40ms Parry Impact) & HUD
   private rafId = 0;
   private lastFrameTime = 0;
+  private hitStopTimer = 0;
   private hudEmitTimer = 0;
   private onHudUpdate: (snap: HudSnapshot) => void;
   private winnerSnapshot: HudSnapshot['winner'] = null;
@@ -184,6 +192,7 @@ export class Arena3DEngine {
   private arrowGeo = new THREE.BoxGeometry(2.6, 2.6, 26);
   private shurikenGeo = new THREE.OctahedronGeometry(5.5, 0);
   private skySwordGeo = new THREE.ConeGeometry(4.5, 42, 6);
+  private afterimageGeo = new THREE.CapsuleGeometry(8.5, 22, 4, 8);
 
   constructor(container: HTMLElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.container = container;
@@ -412,8 +421,10 @@ export class Arena3DEngine {
       }
     }
     if (closest) {
+      const changed = this.focusedBotId !== closest.id;
       this.focusedBotId = closest.id;
       this.cameraMode = 'follow';
+      if (changed) this.announceCameraFocus(closest);
       this.emitHud();
     }
   };
@@ -444,10 +455,12 @@ export class Arena3DEngine {
     this.rings3D = [];
     this.sparks3D = [];
     this.lightnings3D = [];
+    this.afterimages3D = [];
     this.floatingTexts = [];
     this.killFeed = [];
     this.winnerSnapshot = null;
     this.matchTimeSec = 0;
+    this.hitStopTimer = 0;
 
     // 8000x8000 Storm Eye
     const offsetAngle = Math.random() * Math.PI * 2;
@@ -478,7 +491,7 @@ export class Arena3DEngine {
     const cx = MAP_SIZE / 2;
     const cy = MAP_SIZE / 2;
 
-    // 2. Spawn 120 Loot Chests (Weapons, Armor, Speed Boots, Passive Gems, Skill Scrolls, Potions)
+    // 2. Spawn 120 Loot Chests (including Gold Legendary & Red Mythic chests with Light Pillars!)
     let chestId = 1;
     const campCenters: Array<[number, number]> = [
       [cx, cy - 2750],
@@ -489,8 +502,9 @@ export class Arena3DEngine {
     for (const [campX, campY] of campCenters) {
       for (let k = 0; k < 5; k++) {
         const a = (k / 5) * Math.PI * 2 + 0.3;
-        const rarity: RarityId = k === 0 ? 'legendary' : k <= 2 ? 'epic' : 'rare';
-        const kinds: LootChest['lootKind'][] = ['scroll', 'weapon', 'armor', 'boots', 'gem'];
+        const rarity: RarityId =
+          k === 0 ? 'mythic' : k === 1 ? 'legendary' : k <= 3 ? 'epic' : 'rare';
+        const kinds: LootChest['lootKind'][] = ['weapon', 'armor', 'scroll', 'boots', 'gem'];
         this.spawnChest(
           chestId++,
           campX + Math.cos(a) * 140,
@@ -507,7 +521,15 @@ export class Arena3DEngine {
       const y = 420 + Math.random() * (MAP_SIZE - 840);
       const roll = Math.random();
       const rarity: RarityId =
-        roll < 0.16 ? 'legendary' : roll < 0.44 ? 'epic' : roll < 0.78 ? 'rare' : 'common';
+        roll < 0.06
+          ? 'mythic'
+          : roll < 0.2
+          ? 'legendary'
+          : roll < 0.48
+          ? 'epic'
+          : roll < 0.8
+          ? 'rare'
+          : 'common';
       const lootRoll = Math.random();
       const lootKind: LootChest['lootKind'] =
         lootRoll < 0.14
@@ -619,6 +641,10 @@ export class Arena3DEngine {
         aiSkillLevel: 0.65 + Math.random() * 0.33,
         aiWanderAngle: Math.random() * Math.PI * 2,
         aiAggroTimer: 0,
+        lastEnemyId: null,
+        lastEnemyX: sx,
+        lastEnemyY: sy,
+        aggroMemoryTimer: 0,
       };
       this.fighters.push(fighter);
 
@@ -667,10 +693,42 @@ export class Arena3DEngine {
 
     const trim = new THREE.Mesh(
       new THREE.BoxGeometry(26, 4, 20),
-      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 })
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.75 })
     );
     trim.position.y = 14;
     grp.add(trim);
+
+    // Tall glowing vertical Pillar of Light for Gold (legendary) & Red (mythic) chests!
+    if (rarity === 'legendary' || rarity === 'mythic') {
+      const pillarColor = rarity === 'mythic' ? 0xef4444 : 0xfacc15;
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(8, 15, 220, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: pillarColor,
+          transparent: true,
+          opacity: rarity === 'mythic' ? 0.34 : 0.26,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      pillar.position.y = 115;
+      grp.add(pillar);
+
+      const baseRing = new THREE.Mesh(
+        new THREE.RingGeometry(15, 21, 20),
+        new THREE.MeshBasicMaterial({
+          color: pillarColor,
+          transparent: true,
+          opacity: 0.75,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      baseRing.rotation.x = -Math.PI / 2;
+      baseRing.position.y = 1.6;
+      grp.add(baseRing);
+    }
 
     grp.position.set(x, 0, y);
     this.worldGroup.add(grp);
@@ -791,22 +849,38 @@ export class Arena3DEngine {
     this.emitHud();
   }
 
+  private isFocusedCombat(aId: number | null, bId: number | null = null): boolean {
+    if (this.focusedBotId === null) return false;
+    return aId === this.focusedBotId || (bId !== null && bId === this.focusedBotId);
+  }
+
+  private announceCameraFocus(target: Fighter): void {
+    tiktokCaster.interruptAndTrigger('switch_focus', {
+      name: target.name,
+      className: CLASS_CONFIGS[target.classId].name,
+    });
+  }
+
   public focusNextBot(): void {
     const alive = this.fighters.filter((f) => f.alive);
     if (alive.length === 0) return;
     if (this.cameraMode === 'player') this.setCameraMode('follow');
     else this.cameraMode = 'follow';
     const idx = alive.findIndex((f) => f.id === this.focusedBotId);
-    this.focusedBotId = alive[(idx + 1) % alive.length].id;
+    const next = alive[(idx + 1) % alive.length];
+    this.focusedBotId = next.id;
+    this.announceCameraFocus(next);
     this.emitHud();
   }
 
   public focusBotById(id: number): void {
     const target = this.fighters.find((f) => f.id === id && f.alive);
     if (!target) return;
+    const changed = this.focusedBotId !== target.id;
     if (this.cameraMode === 'player') this.setCameraMode('follow');
     else this.cameraMode = 'follow';
     this.focusedBotId = target.id;
+    if (changed) this.announceCameraFocus(target);
     this.emitHud();
   }
 
@@ -822,13 +896,42 @@ export class Arena3DEngine {
       }
     }
     if (closest) {
+      const changed = this.focusedBotId !== closest.id;
       this.focusedBotId = closest.id;
       if (this.cameraMode !== 'player') this.cameraMode = 'follow';
+      if (changed) this.announceCameraFocus(closest);
       this.emitHud();
     }
   }
 
   // === 3D VFX SPAWNERS ===
+  private spawnAfterimages3D(f: Fighter, evadeAngle: number): void {
+    const color = CLASS_CONFIGS[f.classId].color;
+    for (let k = 1; k <= 3; k++) {
+      const mesh = new THREE.Mesh(
+        this.afterimageGeo,
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.62 - k * 0.14,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      mesh.position.set(
+        f.x - Math.cos(evadeAngle) * (k * 16),
+        22,
+        f.y - Math.sin(evadeAngle) * (k * 16)
+      );
+      mesh.scale.set(1.15, 1.15, 1.15);
+      this.fxGroup.add(mesh);
+      this.afterimages3D.push({
+        mesh,
+        life: 240 + k * 70,
+        maxLife: 240 + k * 70,
+      });
+    }
+  }
   private spawnRing3D(x: number, y: number, maxRadius: number, color: number, life = 300): void {
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 1, 24),
@@ -1049,6 +1152,8 @@ export class Arena3DEngine {
     if (this.isNearCamera(f.x, f.y)) {
       this.spawnFloatingText(f.x, f.y, `★ ${ult.name}`, ult.hex, 14, 720);
       soundFX.playParry();
+    }
+    if (this.isFocusedCombat(f.id)) {
       tiktokCaster.trigger('ultimate', { name: f.name, ult: ult.name });
     }
     this.spawnRing3D(f.x, f.y, 145, ult.color, 360);
@@ -1232,10 +1337,15 @@ export class Arena3DEngine {
     const delta = Math.min(now - this.lastFrameTime, 50);
     this.lastFrameTime = now;
 
-    const steps = this.speedMultiplier;
-    const stepMs = (delta * this.speedMultiplier) / steps;
-    for (let s = 0; s < steps; s++) {
-      this.stepSimulation(stepMs);
+    if (this.hitStopTimer > 0) {
+      // 40ms Dramatic Hit-Stop freeze on Perfect Parry / Reflect!
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - delta);
+    } else {
+      const steps = this.speedMultiplier;
+      const stepMs = (delta * this.speedMultiplier) / steps;
+      for (let s = 0; s < steps; s++) {
+        this.stepSimulation(stepMs);
+      }
     }
 
     this.updateCamera(delta);
@@ -1304,6 +1414,11 @@ export class Arena3DEngine {
       triggerEscape: this.triggerEscape,
       startHeal: this.startHeal,
       triggerUltimate: this.triggerUltimate,
+      onBushChase: (bot) => {
+        if (this.isFocusedCombat(bot.id)) {
+          tiktokCaster.trigger('bush_chase', { name: bot.name });
+        }
+      },
     };
 
     let aliveCount = 0;
@@ -1338,6 +1453,7 @@ export class Arena3DEngine {
       if (f.poisonSlowTimer > 0) f.poisonSlowTimer = Math.max(0, f.poisonSlowTimer - dtMs);
       if (f.hitFlashTimer > 0) f.hitFlashTimer = Math.max(0, f.hitFlashTimer - dtMs);
       if (f.parryFlashTimer > 0) f.parryFlashTimer = Math.max(0, f.parryFlashTimer - dtMs);
+      if (f.aggroMemoryTimer > 0) f.aggroMemoryTimer = Math.max(0, f.aggroMemoryTimer - dtMs);
       if (f.comboResetTimer > 0) {
         f.comboResetTimer -= dtMs;
         if (f.comboResetTimer <= 0) f.comboStep = 0;
@@ -1467,6 +1583,9 @@ export class Arena3DEngine {
           if (this.isNearCamera(f.x, f.y)) {
             this.spawnFloatingText(f.x, f.y, `Bí Kíp: ${ultCfg.shortName}!`, ultCfg.hex, 14);
           }
+          if (this.isFocusedCombat(f.id)) {
+            tiktokCaster.trigger('loot_epic', { name: f.name, item: `Bí Kíp ${ultCfg.name}` });
+          }
         }
       }
 
@@ -1567,6 +1686,9 @@ export class Arena3DEngine {
       if (this.isNearCamera(f.x, f.y)) {
         this.spawnFloatingText(f.x, f.y, `Bí Kíp: ${uCfg.shortName}`, uCfg.hex, 12, 550);
       }
+      if (this.isFocusedCombat(f.id)) {
+        tiktokCaster.trigger('loot_epic', { name: f.name, item: `Bí Kíp ${uCfg.name}` });
+      }
     } else if (chest.lootKind === 'boots') {
       f.speedBoots = true;
       if (this.isNearCamera(f.x, f.y)) {
@@ -1583,6 +1705,9 @@ export class Arena3DEngine {
         if (this.isNearCamera(f.x, f.y)) {
           this.spawnFloatingText(f.x, f.y, `VK ${rCfg.name}`, rCfg.hex, 11, 500);
         }
+        if (this.isFocusedCombat(f.id) && (chest.rarity === 'legendary' || chest.rarity === 'mythic')) {
+          tiktokCaster.trigger('loot_epic', { name: f.name, item: `Vũ khí ${rCfg.name}` });
+        }
       }
     } else if (chest.lootKind === 'armor') {
       if (rCfg.tier >= RARITY_CONFIGS[f.armorRarity].tier) {
@@ -1591,6 +1716,9 @@ export class Arena3DEngine {
         f.armor = rCfg.armorBonus;
         if (this.isNearCamera(f.x, f.y)) {
           this.spawnFloatingText(f.x, f.y, `Giáp ${rCfg.name}`, rCfg.hex, 11, 500);
+        }
+        if (this.isFocusedCombat(f.id) && (chest.rarity === 'legendary' || chest.rarity === 'mythic')) {
+          tiktokCaster.trigger('loot_epic', { name: f.name, item: `Giáp ${rCfg.name}` });
         }
       }
     } else {
@@ -1746,10 +1874,14 @@ export class Arena3DEngine {
     if (this.isNearCamera(midX, midY)) {
       this.spawnRing3D(midX, midY, 86, 0xfacc15, 260);
       this.spawnParrySparks3D(midX, midY);
+      this.spawnAfterimages3D(defender, pushAngle + Math.PI * 0.5);
       const popLabel = defender.dodgeChain >= 2 ? `NÉ CHUẨN x${defender.dodgeChain}!` : 'PARRY!';
       this.spawnFloatingText(midX, midY, popLabel, '#facc15', 14, 500);
       soundFX.playParry();
+    }
 
+    if (this.isFocusedCombat(defender.id, attacker.id)) {
+      this.hitStopTimer = 40; // 40ms dramatic Hit-Stop on focused Parry!
       if (defender.hp / defender.maxHp < 0.25) {
         tiktokCaster.trigger('clutch_parry', { name: defender.name });
       } else if (defender.dodgeChain >= 2) {
@@ -1796,6 +1928,16 @@ export class Arena3DEngine {
 
     if (attacker) {
       target.lastAttackerId = attacker.id;
+      // Refresh 4-second Combat Aggro Memory on both combatants when hit!
+      target.lastEnemyId = attacker.id;
+      target.lastEnemyX = attacker.x;
+      target.lastEnemyY = attacker.y;
+      target.aggroMemoryTimer = 4000;
+      attacker.lastEnemyId = target.id;
+      attacker.lastEnemyX = target.x;
+      attacker.lastEnemyY = target.y;
+      attacker.aggroMemoryTimer = 4000;
+
       attacker.damageDealt += finalDmg;
       attacker.lastActionIntensity += heavy ? 40 : 20;
       if (attacker.corroded || attacker.passiveGem || attacker.hp < attacker.maxHp) {
@@ -1865,7 +2007,8 @@ export class Arena3DEngine {
       if (victim.speedBoots) killer.speedBoots = true;
       if (victim.passiveGem) killer.passiveGem = true;
 
-      if (this.isNearCamera(victim.x, victim.y)) {
+      // Camera-Locked kill commentary: only when the followed character scores a kill!
+      if (killer.id === this.focusedBotId) {
         if (killer.kills >= 3) {
           tiktokCaster.trigger('kill_streak', { killer: killer.name, count: killer.kills });
         } else {
@@ -1889,10 +2032,21 @@ export class Arena3DEngine {
     if (this.killFeed.length > 3) this.killFeed.pop();
 
     if (this.focusedBotId === victim.id) {
-      if (killer && killer.alive) this.focusedBotId = killer.id;
-      else {
+      if (killer && killer.alive) {
+        this.focusedBotId = killer.id;
+        tiktokCaster.interruptAndTrigger('followed_killed', {
+          killer: killer.name,
+          victim: victim.name,
+        });
+      } else {
         const nextAlive = this.fighters.find((f) => f.alive);
         this.focusedBotId = nextAlive ? nextAlive.id : null;
+        if (nextAlive) {
+          tiktokCaster.interruptAndTrigger('followed_killed', {
+            killer: nextAlive.name,
+            victim: victim.name,
+          });
+        }
       }
     }
   }
@@ -1971,8 +2125,12 @@ export class Arena3DEngine {
           }
           if (this.isNearCamera(target.x, target.y)) {
             this.spawnParrySparks3D(target.x, target.y);
+            this.spawnAfterimages3D(target, p.angle);
             this.spawnFloatingText(target.x, target.y, 'PHẢN ĐẠN!', '#facc15', 13, 500);
             soundFX.playParry();
+          }
+          if (this.isFocusedCombat(target.id)) {
+            this.hitStopTimer = 40;
             tiktokCaster.trigger('parry_reflect', { name: target.name });
           }
           continue;
@@ -2226,6 +2384,21 @@ export class Arena3DEngine {
       }
     }
 
+    // 8B. Update Translucent 3D Afterimage Clones (Parry / Dodge Echoes)
+    for (let i = this.afterimages3D.length - 1; i >= 0; i--) {
+      const af = this.afterimages3D[i];
+      af.life -= dtMs;
+      if (af.life <= 0) {
+        this.fxGroup.remove(af.mesh);
+        (af.mesh.material as THREE.Material).dispose();
+        this.afterimages3D.splice(i, 1);
+      } else {
+        const ratio = af.life / af.maxLife;
+        (af.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.52;
+        af.mesh.scale.setScalar(1.0 + (1 - ratio) * 0.25);
+      }
+    }
+
     // 9. Update Floating 2D Combat Texts
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
@@ -2249,7 +2422,7 @@ export class Arena3DEngine {
 
     for (const f of this.fighters) {
       if (!f.alive) continue;
-      this.projVec.set(f.x, 48, f.y).project(this.camera);
+      this.projVec.set(f.x, 62, f.y).project(this.camera);
       if (this.projVec.z > 1) continue;
 
       const sx = (this.projVec.x * 0.5 + 0.5) * w;

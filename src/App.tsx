@@ -242,7 +242,7 @@ export function App() {
             Xoay Ngang Điện Thoại (Landscape)
           </h2>
           <p className="mt-1.5 max-w-xs text-xs text-slate-400 leading-relaxed">
-            ShadowRoyale 60 AI v3 tối ưu màn hình ngang tràn viền 100% cho đấu trường 6 hệ phái & Bí Kíp Tuyệt Kỹ.
+            ShadowRoyale 60 AI v6.2 3D tối ưu màn hình ngang tràn viền 100% chuẩn MOBA & quay video TikTok.
           </p>
           <button
             type="button"
@@ -463,10 +463,10 @@ export function App() {
                   ? 'bg-pink-500 text-white shadow-sm shadow-pink-500/40'
                   : 'text-pink-300 hover:bg-slate-800'
               }`}
-              title="Bật/Tắt giọng đọc Bình Luận Viên AI tiếng Việt hài hước"
+              title="Bật/Tắt giọng nữ Bình Luận Viên AI Hoài My (Neural vi-VN)"
             >
               {casterVoice ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-              <span className="hidden lg:inline">BLV Hài Hước</span>
+              <span className="hidden lg:inline">BLV Hoài My</span>
             </button>
 
             {/* Mute */}

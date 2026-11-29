@@ -12,6 +12,7 @@ export interface FighterRig3D {
   weaponGlowMeshes: THREE.Mesh[];
   auraRing: THREE.Mesh;
   focusRing: THREE.Mesh;
+  telegraphMesh: THREE.Mesh;
   parryArc: THREE.Mesh;
   hyperRing: THREE.Mesh;
   kimChungDome: THREE.Mesh;
@@ -20,6 +21,39 @@ export interface FighterRig3D {
   bodyMat: THREE.MeshStandardMaterial;
   baseColor: number;
 }
+
+// Procedural Rotating Rune Circle Texture (Vòng hào quang pháp trận dưới chân)
+function createRuneRingTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(64, 64, 54, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(64, 64, 42, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 8 Bagua rune ticks
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(64 + Math.cos(a) * 44, 64 + Math.sin(a) * 44);
+    ctx.lineTo(64 + Math.cos(a) * 56, 64 + Math.sin(a) * 56);
+    ctx.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+const RUNE_TEX = createRuneRingTexture();
 
 // Shared reusable geometries for 60 FPS performance with 60 3D warriors
 const GEO = {
@@ -33,8 +67,9 @@ const GEO = {
   helmCrest: new THREE.BoxGeometry(4, 10, 14),
   horn: new THREE.ConeGeometry(2.6, 9, 6),
   hairBun: new THREE.SphereGeometry(4.2, 8, 8),
-  auraRing: new THREE.RingGeometry(20, 24.5, 24),
-  focusRing: new THREE.RingGeometry(25, 29, 28),
+  auraRing: new THREE.PlaneGeometry(52, 52),
+  focusRing: new THREE.RingGeometry(27, 31, 28),
+  telegraphCone: new THREE.CircleGeometry(1, 16, -Math.PI * 0.38, Math.PI * 0.76),
   parryArc: new THREE.TorusGeometry(26, 2.4, 8, 20, Math.PI * 0.72),
   hyperRing: new THREE.TorusGeometry(24, 2.2, 8, 24),
   kimChungDome: new THREE.SphereGeometry(30, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
@@ -53,6 +88,7 @@ const GEO = {
 export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const cfg = CLASS_CONFIGS[classId];
   const root = new THREE.Group();
+  root.scale.setScalar(1.58); // 1.6x Heroic MOBA Scale!
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
@@ -304,19 +340,37 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     weaponGlowMeshes.push(fan);
   }
 
-  // 6. Ground Rarity Aura Ring
+  // 6. Ground Rotating Magical Rune Circle (Vòng pháp trận xoay nhẹ)
   const auraRing = new THREE.Mesh(
     GEO.auraRing,
     new THREE.MeshBasicMaterial({
+      map: RUNE_TEX,
       color: RARITY_CONFIGS.common.color,
       transparent: true,
       opacity: 0.45,
       side: THREE.DoubleSide,
+      depthWrite: false,
     })
   );
   auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.8;
+  auraRing.position.y = 0.7;
   root.add(auraRing);
+
+  // 6b. Ground Attack Telegraph Cone (Vùng chỉ báo chiêu thức phát sáng trên mặt đất)
+  const telegraphMesh = new THREE.Mesh(
+    GEO.telegraphCone,
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  telegraphMesh.rotation.x = -Math.PI / 2;
+  telegraphMesh.position.y = 1.0;
+  telegraphMesh.visible = false;
+  root.add(telegraphMesh);
 
   // 7. Focus Selection Ring
   const focusRing = new THREE.Mesh(
@@ -379,6 +433,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     weaponGlowMeshes,
     auraRing,
     focusRing,
+    telegraphMesh,
     parryArc,
     hyperRing,
     kimChungDome,
@@ -401,21 +456,15 @@ export function updateFighterRig3D(
   rig.root.visible = f.alive;
   if (!f.alive) return;
 
-  // Map 2D world (x, y) -> 3D world (x, 0, y)
   rig.root.position.set(f.x, 0, f.y);
-
-  // In Three.js: +Z is local forward; atan2(dx, dy) aligns +Z with (cos(facing), sin(facing))
-  // Since 2D facing=0 is +X, rotation.y = Math.PI/2 - f.facing aligns +Z to (cos(f.facing), sin(f.facing))!
   rig.bodyGroup.rotation.y = Math.PI / 2 - f.facing;
 
-  // Stealth transparency in bushes
   const isTransparent = f.stealthAlpha < 0.95;
   rig.bodyMat.transparent = isTransparent;
   rig.bodyMat.opacity = f.stealthAlpha;
   rig.armorMat.transparent = isTransparent;
   rig.armorMat.opacity = f.stealthAlpha;
 
-  // Hit flash / Parry flash / Corroded tint
   if (f.hitFlashTimer > 0) {
     rig.bodyMat.color.setHex(0xffffff);
   } else if (f.parryFlashTimer > 0) {
@@ -426,18 +475,34 @@ export function updateFighterRig3D(
     rig.bodyMat.color.setHex(rig.baseColor);
   }
 
-  // Rarity colors for weapon & armor pauldrons
   const wCfg = RARITY_CONFIGS[f.weaponRarity];
   const aCfg = RARITY_CONFIGS[f.armorRarity];
   rig.weaponMat.color.setHex(wCfg.color);
   rig.weaponMat.emissive.setHex(wCfg.color);
-  rig.weaponMat.emissiveIntensity = 0.25 + wCfg.tier * 0.14;
+  rig.weaponMat.emissiveIntensity = 0.28 + wCfg.tier * 0.16;
   rig.armorMat.color.setHex(aCfg.color);
 
-  // Ground Rarity Aura Ring
+  // Rotating Magical Rune Ring under feet
   const auraMat = rig.auraRing.material as THREE.MeshBasicMaterial;
   auraMat.color.setHex(wCfg.tier >= aCfg.tier ? wCfg.color : aCfg.color);
-  auraMat.opacity = wCfg.tier >= 2 ? 0.45 + Math.sin(nowSec * 4 + f.id) * 0.15 : 0.18;
+  auraMat.opacity = wCfg.tier >= 2 ? 0.45 + Math.sin(nowSec * 3.5 + f.id) * 0.14 : 0.2;
+  rig.auraRing.rotation.z = nowSec * 0.95 + f.id;
+
+  // Ground Attack Telegraph Cone during Startup!
+  if (f.attack && f.attack.phase === 'startup') {
+    rig.telegraphMesh.visible = true;
+    const progress = f.attack.timer / Math.max(1, f.attack.startupMs);
+    const rScale = Math.min(140, f.attack.range) / 1.58;
+    rig.telegraphMesh.scale.set(rScale, rScale, 1);
+    rig.telegraphMesh.rotation.z = -f.attack.angle;
+    const tMat = rig.telegraphMesh.material as THREE.MeshBasicMaterial;
+    tMat.color.setHex(
+      f.attack.hyperArmor ? 0xf97316 : f.attack.kind !== 'light' ? 0xf43f5e : 0x38bdf8
+    );
+    tMat.opacity = 0.18 + progress * 0.34;
+  } else {
+    rig.telegraphMesh.visible = false;
+  }
 
   // Focus Ring
   rig.focusRing.visible = isFocused;
@@ -449,12 +514,12 @@ export function updateFighterRig3D(
     rig.focusRing.scale.set(s, s, 1);
   }
 
-  // Flowing 3D Cape flutter based on speed
+  // Flowing 3D Cape flutter
   const speed = Math.hypot(f.vx, f.vy);
-  rig.capeMesh.rotation.x = 0.22 + (speed > 20 ? 0.45 : 0) + Math.sin(f.walkPhase * 2.2) * 0.12;
+  rig.capeMesh.rotation.x = 0.22 + (speed > 20 ? 0.48 : 0) + Math.sin(f.walkPhase * 2.2) * 0.12;
   rig.bodyGroup.position.y = speed > 20 ? Math.abs(Math.sin(f.walkPhase * 2.2)) * 2.2 : 0;
 
-  // Procedural 3D Weapon Swing Animation
+  // Procedural 3D Weapon Swing
   const atk = f.attack;
   if (!atk) {
     rig.weaponPivot.rotation.y *= 0.78;
@@ -488,7 +553,6 @@ export function updateFighterRig3D(
     }
   }
 
-  // Combat Status Visuals
   rig.parryArc.visible = f.parryWindowTimer > 0;
   rig.hyperRing.visible = f.attack !== null && f.attack.hyperArmor;
   if (rig.hyperRing.visible) {
