@@ -205,7 +205,70 @@ function createSunlitStoneTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Bright Daylight 16,000 x 16,000px Stylized MOBA Ground with 6 Landmark Biomes & Crystal Turquoise River
+ * High-Resolution Seamless 1024px Tile Texture:
+ * Mossy Tiên Hiệp meadow + carved ancient Bagua cobblestone + tiny wildflowers!
+ */
+function createSeamlessTileTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const s = 1024;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  // Rich sunlit moss green meadow base
+  ctx.fillStyle = '#477a3e';
+  ctx.fillRect(0, 0, s, s);
+
+  // Seamless grass blades & moss tufts
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 317 + 53) % s;
+    const y = (i * 613 + 97) % s;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(104, 168, 76, 0.34)' : 'rgba(42, 82, 36, 0.28)';
+    ctx.beginPath();
+    ctx.arc(x, y, 8 + (i % 16), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Carved Ancient Stone Paving Tiles (warm sandstone #a89474)
+  ctx.strokeStyle = 'rgba(72, 58, 38, 0.28)';
+  ctx.lineWidth = 3;
+  const step = 128;
+  for (let gy = 0; gy < s; gy += step) {
+    for (let gx = 0; gx < s; gx += step) {
+      if (((gx + gy) / step) % 3 === 0) {
+        ctx.fillStyle = 'rgba(176, 152, 114, 0.36)';
+        ctx.fillRect(gx + 4, gy + 4, step - 8, step - 8);
+        ctx.strokeRect(gx + 4, gy + 4, step - 8, step - 8);
+        // Bagua octagonal inner carving
+        ctx.beginPath();
+        ctx.arc(gx + step / 2, gy + step / 2, step * 0.26, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Tiny Tiên Hiệp wildflowers
+  const flCols = ['#fde047', '#f472b6', '#ffffff', '#fb923c'];
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 499 + 19) % s;
+    const y = (i * 827 + 71) % s;
+    ctx.fillStyle = flCols[i % flCols.length];
+    ctx.beginPath();
+    ctx.arc(x, y, 2.5 + (i % 2), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(24, 24);
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Bright Daylight 16,000 x 16,000px Stylized MOBA Ground with Seamless Tile Base & Crystal Turquoise River
  */
 export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const texSize = 2048;
@@ -217,27 +280,16 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const cx = texSize / 2;
   const cy = texSize / 2;
 
-  // 1. Natural Moss Green Grass Base (#3d6b35)
-  ctx.fillStyle = '#3d6b35';
-  ctx.fillRect(0, 0, texSize, texSize);
+  // 1. Transparent-friendly Moss Green Grass Base (lets seamless 1024px tile show through!)
+  ctx.clearRect(0, 0, texSize, texSize);
 
-  // Subtle moss grass patches
-  for (let i = 0; i < 1200; i++) {
-    const rx = (i * 419 + 37) % texSize;
-    const ry = (i * 823 + 91) % texSize;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(78, 128, 62, 0.28)' : 'rgba(46, 84, 38, 0.26)';
-    ctx.beginPath();
-    ctx.arc(rx, ry, 14 + (i % 28), 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // ZONE 1: Thôn Trấn Cổ Mái Ngói (Ancient Grey Stone #6e7378)
-  ctx.fillStyle = '#6e7378';
+  // ZONE 1: Thôn Trấn Cổ Mái Ngói (Warm Ancient Sandstone #b89f78)
+  ctx.fillStyle = 'rgba(184, 159, 120, 0.78)';
   ctx.beginPath();
   ctx.arc(3600 * scale, 3200 * scale, 2250 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#52575c';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#8b6f47';
+  ctx.lineWidth = 5;
   ctx.stroke();
 
   // ZONE 2: Đỉnh Kiếm Các (NE Ancient Grey Mountain Terrace)
@@ -415,14 +467,31 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
     new THREE.MeshStandardMaterial({
       map: diffTex,
       bumpMap: bumpTex,
-      bumpScale: 1.8,
-      roughness: 0.86,
-      metalness: 0.06,
+      bumpScale: 1.6,
+      transparent: true,
+      roughness: 0.84,
+      metalness: 0.05,
     })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
+
+  // Seamless 1024px Tile Ground underneath (carved Bagua stone, moss grass & wildflowers!)
+  const tileMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
+    new THREE.MeshStandardMaterial({
+      map: createSeamlessTileTexture(maxAnisotropy),
+      bumpMap: bumpTex,
+      bumpScale: 1.4,
+      roughness: 0.86,
+      metalness: 0.04,
+    })
+  );
+  tileMesh.position.z = -0.35; // 0.35px below in world Y because parent is rotated -PI/2
+  tileMesh.receiveShadow = true;
+  ground.add(tileMesh);
+
   return ground;
 }
 
@@ -455,14 +524,14 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     riverSegments.push({ x1, y1, x2, y2, halfWidth: 205 });
   }
 
-  // Central Mountain Arena (arena-map.png) in the heart of the 16,000x16,000 world!
+  // Central Mountain Arena (arena-map.png / .jpg) 4000x4000px in the heart of the 16k world!
   const arenaPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(4200, 4200),
+    new THREE.PlaneGeometry(4000, 4000),
     new THREE.MeshStandardMaterial({
       map: getArenaMapTexture(),
       transparent: true,
       alphaTest: 0.05,
-      roughness: 0.85,
+      roughness: 0.82,
       metalness: 0.05,
     })
   );

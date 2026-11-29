@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { NebulaVfxEngine } from './nebulaFx';
+import { getCharacterSpriteTexture } from './spriteAssets';
 import {
   BOT_COUNT,
   CLASS_CONFIGS,
@@ -108,7 +109,7 @@ interface Lightning3D {
 }
 
 interface Afterimage3D {
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   life: number;
   maxLife: number;
 }
@@ -227,7 +228,6 @@ export class Arena3DEngine {
   // Reusable geometries for dynamic VFX
   private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
   private skySwordGeo = new THREE.ConeGeometry(5.0, 46, 6);
-  private afterimageGeo = new THREE.CapsuleGeometry(8.5, 22, 4, 8);
 
   constructor(container: HTMLElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.container = container;
@@ -249,7 +249,7 @@ export class Arena3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.85;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
@@ -1146,29 +1146,36 @@ export class Arena3DEngine {
 
   // === 3D VFX SPAWNERS ===
   private spawnAfterimages3D(f: Fighter, evadeAngle: number): void {
-    const color = CLASS_CONFIGS[f.classId].color;
+    const activeSlot = f.weapons[f.activeWeaponIdx];
+    const wClass = activeSlot ? activeSlot.classId : f.classId;
+    const color = CLASS_CONFIGS[wClass].color;
+    const tex = getCharacterSpriteTexture(wClass);
+    const flip = Math.cos(f.facing) >= 0 ? 1 : -1;
+    const size = wClass === 'greatsword' || wClass === 'monk' ? 116 : 106;
+
     for (let k = 1; k <= 3; k++) {
-      const mesh = new THREE.Mesh(
-        this.afterimageGeo,
-        new THREE.MeshBasicMaterial({
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: tex,
           color,
           transparent: true,
-          opacity: 0.62 - k * 0.14,
+          opacity: 0.65 - k * 0.14,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         })
       );
-      mesh.position.set(
-        f.x - Math.cos(evadeAngle) * (k * 16),
-        22,
-        f.y - Math.sin(evadeAngle) * (k * 16)
+      sprite.position.set(
+        f.x - Math.cos(evadeAngle) * (k * 34),
+        52,
+        f.y - Math.sin(evadeAngle) * (k * 34)
       );
-      mesh.scale.set(1.15, 1.15, 1.15);
-      this.fxGroup.add(mesh);
+      sprite.scale.set(flip * size, size, 1);
+      sprite.renderOrder = 22;
+      this.fxGroup.add(sprite);
       this.afterimages3D.push({
-        mesh,
-        life: 240 + k * 70,
-        maxLife: 240 + k * 70,
+        mesh: sprite,
+        life: 240 + k * 75,
+        maxLife: 240 + k * 75,
       });
     }
   }
@@ -1214,14 +1221,14 @@ export class Arena3DEngine {
     range: number,
     color: number
   ): void {
-    // Bold Multi-Layer Anime Sword-Qi Crescent Ribbon (AdditiveBlending Glow!)
-    const bigRange = range * 1.48;
+    // Bold Multi-Layer Anime Sword-Qi Crescent Ribbon (>= 180px wide, top renderOrder = 25!)
+    const bigRange = Math.max(180, range * 1.65);
     const outerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.34, bigRange * 1.18, 28, 1, -arcRad / 2, arcRad),
+      new THREE.RingGeometry(bigRange * 0.28, bigRange * 1.12, 28, 1, -arcRad / 2, arcRad),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1229,16 +1236,17 @@ export class Arena3DEngine {
     );
     outerMesh.rotation.x = -Math.PI / 2;
     outerMesh.rotation.z = -angle;
-    outerMesh.position.set(x, 26, y);
+    outerMesh.position.set(x, 34, y);
+    outerMesh.renderOrder = 25;
     this.fxGroup.add(outerMesh);
-    this.slashes3D.push({ mesh: outerMesh, life: 250, maxLife: 250 });
+    this.slashes3D.push({ mesh: outerMesh, life: 260, maxLife: 260 });
 
     const innerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.72, bigRange * 1.0, 24, 1, -arcRad * 0.44, arcRad * 0.88),
+      new THREE.RingGeometry(bigRange * 0.68, bigRange * 1.0, 24, 1, -arcRad * 0.44, arcRad * 0.88),
       new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1246,9 +1254,10 @@ export class Arena3DEngine {
     );
     innerMesh.rotation.x = -Math.PI / 2;
     innerMesh.rotation.z = -angle;
-    innerMesh.position.set(x, 29, y);
+    innerMesh.position.set(x, 37, y);
+    innerMesh.renderOrder = 25;
     this.fxGroup.add(innerMesh);
-    this.slashes3D.push({ mesh: innerMesh, life: 170, maxLife: 170 });
+    this.slashes3D.push({ mesh: innerMesh, life: 180, maxLife: 180 });
 
     // Vệt cháy đen nứt toác dưới mặt đất (Ground Scorch Crack)!
     const scorch = new THREE.Mesh(
@@ -1713,22 +1722,25 @@ export class Arena3DEngine {
       projGroup.add(shaft);
 
       const cometTail = new THREE.Mesh(
-        new THREE.ConeGeometry(4.8, 36, 8),
+        new THREE.ConeGeometry(6.2, 52, 8),
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.92,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
       cometTail.rotation.x = -Math.PI / 2;
-      cometTail.position.z = -18;
+      cometTail.position.z = -24;
       projGroup.add(cometTail);
     }
 
-    projGroup.position.set(px, 24, py);
+    projGroup.position.set(px, 30, py);
     projGroup.rotation.y = Math.PI / 2 - angle;
+    projGroup.traverse((c) => {
+      c.renderOrder = 26;
+    });
     this.fxGroup.add(projGroup);
     this.projMeshes.set(id, projGroup);
     if (this.isNearCamera(px, py)) {
@@ -3262,18 +3274,24 @@ export class Arena3DEngine {
       }
     }
 
-    // 8B. Update Translucent 3D Afterimage Clones (Parry / Dodge Echoes)
+    // 8B. Update Translucent 2.5D Sprite & 3D Afterimage Clones (Parry / Dodge Echoes)
     for (let i = this.afterimages3D.length - 1; i >= 0; i--) {
       const af = this.afterimages3D[i];
       af.life -= dtMs;
       if (af.life <= 0) {
         this.fxGroup.remove(af.mesh);
-        (af.mesh.material as THREE.Material).dispose();
+        if (af.mesh instanceof THREE.Sprite || af.mesh instanceof THREE.Mesh) {
+          (af.mesh.material as THREE.Material).dispose();
+        }
         this.afterimages3D.splice(i, 1);
       } else {
         const ratio = af.life / af.maxLife;
-        (af.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.52;
-        af.mesh.scale.setScalar(1.0 + (1 - ratio) * 0.25);
+        if (af.mesh instanceof THREE.Sprite) {
+          af.mesh.material.opacity = ratio * 0.58;
+        } else if (af.mesh instanceof THREE.Mesh) {
+          (af.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.52;
+          af.mesh.scale.setScalar(1.0 + (1 - ratio) * 0.25);
+        }
       }
     }
 

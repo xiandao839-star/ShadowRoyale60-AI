@@ -104,7 +104,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const elemColor = ELEMENTAL_GLOW[classId];
   const root = new THREE.Group();
 
-  // 1. Soft Ground Drop Shadow
+  // 1. Soft Oval Ground Drop Shadow (Chân Đế Tiên Hiệp)
   const shadowDisc = new THREE.Mesh(
     GEO.shadowDisc,
     new THREE.MeshBasicMaterial({
@@ -114,7 +114,9 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 1.2;
+  shadowDisc.scale.set(1.25, 0.78, 1);
+  shadowDisc.position.y = 1.4;
+  shadowDisc.renderOrder = 3;
   root.add(shadowDisc);
 
   // 2. Rotating Elemental Rune Circle Under Feet
@@ -124,13 +126,14 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
       map: RUNE_TEX,
       color: elemColor,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.85,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 1.8;
+  auraRing.position.y = 1.9;
+  auraRing.renderOrder = 4;
   root.add(auraRing);
 
   // 3. 2.5D Billboard Character Sprite (Auto white-background cutout PNG!)
@@ -143,8 +146,9 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     depthWrite: true,
   });
   const sprite = new THREE.Sprite(spriteMat);
-  sprite.scale.set(106, 106, 1);
-  sprite.position.set(0, 50, 0);
+  sprite.scale.set(108, 108, 1);
+  sprite.position.set(0, 52, 0);
+  sprite.renderOrder = 10;
   root.add(sprite);
 
   // 4. Camera Focus Ring
@@ -159,6 +163,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   );
   focusRing.rotation.x = -Math.PI / 2;
   focusRing.position.y = 2.4;
+  focusRing.renderOrder = 5;
   focusRing.visible = false;
   root.add(focusRing);
 
@@ -176,6 +181,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   );
   telegraphMesh.rotation.x = -Math.PI / 2;
   telegraphMesh.position.y = 2.6;
+  telegraphMesh.renderOrder = 5;
   telegraphMesh.visible = false;
   root.add(telegraphMesh);
 
@@ -192,6 +198,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   parryArc.rotation.x = Math.PI / 2;
   parryArc.rotation.z = -Math.PI * 0.4;
   parryArc.position.y = 42;
+  parryArc.renderOrder = 18;
   parryArc.visible = false;
   root.add(parryArc);
 
@@ -207,6 +214,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   );
   hyperRing.rotation.x = Math.PI / 2;
   hyperRing.position.y = 32;
+  hyperRing.renderOrder = 16;
   hyperRing.visible = false;
   root.add(hyperRing);
 
@@ -221,6 +229,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   kimChungDome.position.y = 10;
+  kimChungDome.renderOrder = 16;
   kimChungDome.visible = false;
   root.add(kimChungDome);
 
@@ -326,8 +335,12 @@ export function buildLootDropMesh3D(
 }
 
 /**
- * Updates 2.5D Billboard Sprite orientation, weapon-class swap sprite, running bounce,
- * hit/parry flashes, and ground aura/telegraph indicators.
+ * Procedural 2.5D Sprite Physics Animation:
+ * - Idle Breathing: scaleY oscillates 0.96 -> 1.04
+ * - Run Bounce & Lean: Math.abs(Math.sin(nowSec * 14)) * 12px bounce + 15deg forward lean + auto flipX
+ * - Attack Lunge & Squash: 35px forward lunge + 1.18x scale punch for 0.12s
+ * - Hit Flash & Shake: white/red flash + ±8px horizontal shake for 0.1s
+ * - Tiên Hiệp Pedestal: oval shadow + rotating rarity rune ring (emerald / gold / red)
  */
 export function updateFighterRig3D(
   rig: FighterRig3D,
@@ -338,39 +351,63 @@ export function updateFighterRig3D(
   rig.root.visible = f.alive;
   if (!f.alive) return;
 
-  rig.root.position.set(f.x, 0, f.y);
-
-  // Swap 2.5D character sprite dynamically to match active weapon!
+  // Swap 2.5D character sprite dynamically to match active weapon
   const activeSlot = f.weapons[f.activeWeaponIdx];
   const wantClass = activeSlot ? activeSlot.classId : f.classId;
   if (rig.displayedClass !== wantClass) {
     rig.displayedClass = wantClass;
     rig.spriteMat.map = getCharacterSpriteTexture(wantClass);
     rig.spriteMat.needsUpdate = true;
-    (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(ELEMENTAL_GLOW[wantClass]);
   }
 
-  // Flip horizontal sprite direction smoothly based on facing angle
+  // Auto flip left/right (scaleX = -1 / 1)
   const cosFacing = Math.cos(f.facing);
   if (Math.abs(cosFacing) > 0.12) {
     rig.flipSign = cosFacing >= 0 ? 1 : -1;
   }
 
-  // Running bounce & attack scale punch
   const speed = Math.hypot(f.vx, f.vy);
   const isMoving = speed > 18 || f.dashTimer > 0;
-  const bounceY = isMoving
-    ? Math.abs(Math.sin(f.walkPhase * 1.45)) * 7.5
-    : Math.sin(nowSec * 3.2 + f.id) * 1.5;
+  const baseSize = wantClass === 'greatsword' || wantClass === 'monk' ? 118 : 108;
 
-  const baseSize = wantClass === 'greatsword' || wantClass === 'monk' ? 116 : 106;
-  const atkScale = f.attack && f.attack.phase === 'active' ? 1.12 : 1.0;
-  rig.sprite.scale.set(rig.flipSign * baseSize * atkScale, baseSize * atkScale, 1);
-  rig.sprite.position.y = 50 + bounceY;
+  // 1. Idle Breathing (0.96 -> 1.04) vs Run Bounce (12px) & 15deg Forward Lean
+  let scaleXMult = 1.0;
+  let scaleYMult = isMoving ? 1.0 : 1.0 + Math.sin(nowSec * 4.2 + f.id) * 0.04; // 0.96..1.04
+  const bounceY = isMoving ? Math.abs(Math.sin(nowSec * 14 + f.id)) * 12 : 0;
+  const leanRad = isMoving ? -rig.flipSign * (f.dashTimer > 0 ? 0.34 : 0.26) : 0; // ~15 deg
 
-  // Hit flash / Parry flash / Stagger tint
+  // 2. Attack Lunge (35px forward) & 1.18x Squash for 0.12s
+  let lungeX = 0;
+  let lungeZ = 0;
+  if (f.attack) {
+    if (f.attack.phase === 'startup') {
+      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs));
+      lungeX = -Math.cos(f.attack.angle) * (p * 10);
+      lungeZ = -Math.sin(f.attack.angle) * (p * 10);
+      scaleXMult = 0.95;
+      scaleYMult = 1.06;
+    } else if (f.attack.phase === 'active') {
+      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs));
+      const lungeDist = Math.sin(p * Math.PI) * 35;
+      lungeX = Math.cos(f.attack.angle) * lungeDist;
+      lungeZ = Math.sin(f.attack.angle) * lungeDist;
+      if (f.attack.timer <= 120) {
+        scaleXMult = 1.18;
+        scaleYMult = 1.18;
+      }
+    } else {
+      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.recoveryMs));
+      const recoil = (1 - p) * 14;
+      lungeX = Math.cos(f.attack.angle) * recoil;
+      lungeZ = Math.sin(f.attack.angle) * recoil;
+    }
+  }
+
+  // 3. Hit Flash & ±8px Horizontal Shake for 0.1s
+  let shakeX = 0;
   if (f.hitFlashTimer > 0) {
-    rig.spriteMat.color.setHex(0xff8fa3);
+    shakeX = Math.sin(nowSec * 95 + f.id) * 8;
+    rig.spriteMat.color.setHex(f.hitFlashTimer > 70 ? 0xffffff : 0xff5a6e);
   } else if (f.parryFlashTimer > 0) {
     rig.spriteMat.color.setHex(0xfef08a);
   } else if (f.staggerTimer > 0) {
@@ -378,25 +415,34 @@ export function updateFighterRig3D(
   } else {
     rig.spriteMat.color.setHex(0xffffff);
   }
+
+  rig.root.position.set(f.x + lungeX, 0, f.y + lungeZ);
+  rig.sprite.scale.set(
+    rig.flipSign * baseSize * scaleXMult,
+    baseSize * scaleYMult,
+    1
+  );
+  rig.sprite.position.set(shakeX, 52 + bounceY, 0);
+  rig.spriteMat.rotation = leanRad;
   rig.spriteMat.opacity = f.stealthAlpha;
 
-  // Rotating Rune Circle under feet (rarity glow if high-tier weapon!)
-  rig.auraRing.rotation.z = nowSec * 1.3 + f.id;
-  const wCfg = RARITY_CONFIGS[activeSlot ? activeSlot.rarity : f.weaponRarity];
-  const auraColor = wCfg.tier >= 4 ? wCfg.color : ELEMENTAL_GLOW[wantClass];
-  (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(auraColor);
+  // 4. Tiên Hiệp Rotating Pedestal Aura (Emerald / Gold / Red by weapon rarity!)
+  rig.auraRing.rotation.z = nowSec * 1.45 + f.id;
+  const tier = RARITY_CONFIGS[activeSlot ? activeSlot.rarity : f.weaponRarity].tier;
+  const auraHex = tier >= 5 ? 0xef4444 : tier >= 3 ? 0xfacc15 : 0x10b981;
+  (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
 
   // Ground Telegraph Cone during attack startup
   if (f.attack && f.attack.phase === 'startup') {
     const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs));
     rig.telegraphMesh.visible = true;
     rig.telegraphMesh.rotation.z = -f.attack.angle;
-    const sc = Math.max(42, Math.min(f.attack.range, 180));
+    const sc = Math.max(48, Math.min(f.attack.range, 190));
     rig.telegraphMesh.scale.set(sc, sc, 1);
     (rig.telegraphMesh.material as THREE.MeshBasicMaterial).color.setHex(
       f.attack.hyperArmor ? 0xff5500 : 0xf43f5e
     );
-    (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.28 + p * 0.34;
+    (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.3 + p * 0.35;
   } else {
     rig.telegraphMesh.visible = false;
   }
