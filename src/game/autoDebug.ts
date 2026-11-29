@@ -30,6 +30,7 @@ class AutoDebugSuite {
   private listeners = new Set<() => void>();
   private degradeCallbacks = new Set<() => void>();
   private installed = false;
+  private bootAt = typeof performance !== 'undefined' ? performance.now() : 0;
 
   public install(): void {
     if (this.installed || typeof window === 'undefined') return;
@@ -121,7 +122,7 @@ class AutoDebugSuite {
     const instFps = rawFrameMs > 0 ? Math.min(120, Math.round(1000 / rawFrameMs)) : 60;
     this.fps = Math.round(this.fps * 0.85 + instFps * 0.15);
 
-    if (rawFrameMs > 150) {
+    if (rawFrameMs > 150 && performance.now() - this.bootAt > 4000) {
       this.pushError('freeze', `Freeze ${Math.round(rawFrameMs)}ms tại [${phase}]`);
     }
 

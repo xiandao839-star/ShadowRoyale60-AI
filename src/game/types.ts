@@ -211,6 +211,28 @@ export interface Fighter {
   inDuelWith: number | null;
   isDueling: boolean;
   noDamageTimer: number;
+  combatIdleTimer: number;
+  counterStrikeTimer: number;
+  staminaRetreatTimer: number;
+  getPosition?: () => { x: number; y: number };
+}
+
+export function getEntityPos(e: unknown): { x: number; y: number } {
+  if (!e || typeof e !== 'object') return { x: 0, y: 0 };
+  const obj = e as {
+    getPosition?: () => { x?: number; y?: number; z?: number };
+    position?: { x?: number; y?: number; z?: number };
+    x?: number;
+    y?: number;
+  };
+  if (typeof obj.getPosition === 'function') {
+    const p = obj.getPosition();
+    return { x: p?.x ?? 0, y: p?.y ?? p?.z ?? 0 };
+  }
+  if (obj.position) {
+    return { x: obj.position.x ?? 0, y: obj.position.y ?? obj.position.z ?? 0 };
+  }
+  return { x: obj.x ?? 0, y: obj.y ?? 0 };
 }
 
 export interface Obstacle {

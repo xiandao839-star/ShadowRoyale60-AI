@@ -88,53 +88,34 @@ export const AutoDebugHUD: React.FC = () => {
         </div>
       )}
 
-      {/* Compact Diagnostic Status Pill */}
-      <div className="flex items-center gap-1.5 rounded-lg border border-slate-800/90 bg-slate-950/85 px-2 py-1 text-slate-300 shadow-lg backdrop-blur-md">
-        <button
-          onClick={() => setExpanded((v) => !v)}
-          className="flex items-center gap-1.5 hover:text-white"
-          title="Mở bảng Auto-Debug"
+      {/* Ultra-Compact LOG Button in Bottom-Right */}
+      <button
+        onClick={() => setExpanded((v) => !v)}
+        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 shadow-lg backdrop-blur-md transition ${
+          hasCritical
+            ? 'border-rose-500/80 bg-rose-950/90 text-rose-200'
+            : 'border-slate-800/80 bg-slate-950/80 text-slate-300 hover:text-white'
+        }`}
+        title="Auto-Debug Log"
+      >
+        <span
+          className={`font-bold ${
+            snap.fps >= 45 ? 'text-emerald-400' : snap.fps >= 25 ? 'text-amber-400' : 'text-rose-400'
+          }`}
         >
+          {snap.fps}
+        </span>
+        <span className="font-bold text-sky-300">LOG</span>
+        {snap.errors.length > 0 && (
           <span
-            className={`font-bold ${
-              snap.fps >= 45 ? 'text-emerald-400' : snap.fps >= 25 ? 'text-amber-400' : 'text-rose-400'
+            className={`rounded px-1 text-[8px] font-bold ${
+              hasCritical ? 'bg-rose-600 text-white' : 'bg-amber-600 text-white'
             }`}
           >
-            {snap.fps} FPS
+            {snap.errors.length}
           </span>
-          <span className="text-slate-600">•</span>
-          <span>{snap.frameMs}ms</span>
-          <span className="text-slate-600">•</span>
-          <span>{snap.drawCalls} DC</span>
-          {snap.heapMb > 0 && (
-            <>
-              <span className="text-slate-600">•</span>
-              <span>{snap.heapMb}MB</span>
-            </>
-          )}
-          {snap.autoDegraded && (
-            <span className="rounded bg-amber-500/20 px-1 text-[8px] font-bold text-amber-300">
-              ECO
-            </span>
-          )}
-          {snap.errors.length > 0 && (
-            <span
-              className={`rounded px-1 text-[8px] font-bold ${
-                hasCritical ? 'bg-rose-600 text-white' : 'bg-amber-600 text-white'
-              }`}
-            >
-              {snap.errors.length} ERR
-            </span>
-          )}
-        </button>
-        <button
-          onClick={handleCopy}
-          className="rounded bg-slate-800 px-1.5 py-0.5 text-[8px] font-bold text-sky-300 hover:bg-slate-700"
-          title="Copy Full Debug Log"
-        >
-          {copied ? '✓' : 'LOG'}
-        </button>
-      </div>
+        )}
+      </button>
     </div>
   );
 };

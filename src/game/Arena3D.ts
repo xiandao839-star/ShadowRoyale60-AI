@@ -227,6 +227,10 @@ export class Arena3DEngine {
   private destroyed = false;
   private nebulaFx: NebulaVfxEngine;
   private unsubDegrade: () => void;
+  private weatherPoints!: THREE.Points;
+  private weatherMat!: THREE.PointsMaterial;
+  private weatherPositions!: Float32Array;
+  private weatherRippleTimer = 0;
 
   // Reusable geometries for dynamic VFX
   private sparkGeo = new THREE.BoxGeometry(3.4, 3.4, 3.4);
@@ -339,17 +343,94 @@ export class Arena3DEngine {
       this.composer.setPixelRatio(1.0);
     });
 
-    // 6. Build Ground Plane & 3 Multi-Zone Storm Walls
+    // 6. Build Ground Plane, 3D Weather & 3 Multi-Zone Storm Walls
     this.buildBrightGround();
     this.buildStormWall();
+    this.buildWeather3D();
 
     // 7. Attach Input Listeners
     this.bindEvents();
 
-    // 8. Start Match & Animation Loop
+    // 8. Start Match, Pre-compile Shaders & Animation Loop
     this.resetMatch();
+    this.renderer.compile(this.scene, this.camera);
     this.lastFrameTime = performance.now();
     this.loop(this.lastFrameTime);
+  }
+
+  private buildWeather3D(): void {
+    const count = 420;
+    this.weatherPositions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      this.weatherPositions[i * 3] = (Math.random() - 0.5) * 1800;
+      this.weatherPositions[i * 3 + 1] = Math.random() * 520;
+      this.weatherPositions[i * 3 + 2] = (Math.random() - 0.5) * 1800;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.weatherPositions, 3));
+    this.weatherMat = new THREE.PointsMaterial({
+      color: 0xe0f2fe,
+      size: 6,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.weatherPoints = new THREE.Points(geo, this.weatherMat);
+    this.weatherPoints.frustumCulled = false;
+    this.scene.add(this.weatherPoints);
+  }
+
+  private updateWeather3D(dtSec: number, nowSec: number): void {
+    // Detect current camera biome: Snow (North/NW), Desert (East/SE), Rain (Center/West)
+    const isSnow = this.camZ < 6400 && this.camX < 9400;
+    const isDesert = this.camX > 9200 && this.camZ > 6400;
+
+    if (isSnow) {
+      this.weatherMat.color.setHex(0xf0f9ff);
+      this.weatherMat.size = 7.5;
+      this.weatherMat.opacity = 0.85;
+    } else if (isDesert) {
+      this.weatherMat.color.setHex(0xf5d08a);
+      this.weatherMat.size = 6.2;
+      this.weatherMat.opacity = 0.52;
+    } else {
+      this.weatherMat.color.setHex(0xbae6fd);
+      this.weatherMat.size = 5.2;
+      this.weatherMat.opacity = 0.65;
+    }
+
+    const pos = this.weatherPositions;
+    const count = pos.length / 3;
+    const vx = isDesert ? -460 : isSnow ? Math.sin(nowSec * 0.8) * 55 : -135;
+    const vy = isDesert ? -45 : isSnow ? -95 : -540;
+    const vz = isDesert ? 120 : isSnow ? 30 : 90;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      pos[i3] += vx * dtSec;
+      pos[i3 + 1] += vy * dtSec;
+      pos[i3 + 2] += vz * dtSec;
+
+      if (pos[i3 + 1] < 0) pos[i3 + 1] += 520;
+      if (pos[i3] < -900) pos[i3] += 1800;
+      else if (pos[i3] > 900) pos[i3] -= 1800;
+      if (pos[i3 + 2] < -900) pos[i3 + 2] += 1800;
+      else if (pos[i3 + 2] > 900) pos[i3 + 2] -= 1800;
+    }
+
+    this.weatherPoints.position.set(this.camX, 0, this.camZ);
+    (this.weatherPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+    // Ground rain ripples in Rain/Meadow biome
+    if (!isSnow && !isDesert) {
+      this.weatherRippleTimer += dtSec;
+      if (this.weatherRippleTimer >= 0.28) {
+        this.weatherRippleTimer = 0;
+        const rx = this.camX + (Math.random() - 0.5) * 1100;
+        const rz = this.camZ + (Math.random() - 0.5) * 900;
+        this.spawnRing3D(rx, rz, 28, 0xbae6fd, 320);
+      }
+    }
   }
 
   private resizeOverlay(): void {
@@ -797,6 +878,12 @@ export class Arena3DEngine {
         inDuelWith: null,
         isDueling: false,
         noDamageTimer: 0,
+        combatIdleTimer: 0,
+        counterStrikeTimer: 0,
+        staminaRetreatTimer: 0,
+        getPosition() {
+          return { x: this.x, y: this.y };
+        },
       };
       this.fighters.push(fighter);
 
@@ -2666,8 +2753,13 @@ export class Arena3DEngine {
           atk.hitIds.add(target.id);
 
           if (target.dashTimer > 0) {
+            target.stamina = Math.min(target.maxStamina, target.stamina + 20);
+            target.dashCooldown = 0;
+            target.counterStrikeTimer = 700;
             if (this.isNearCamera(target.x, target.y)) {
-              this.spawnFloatingText(target.x, target.y, 'NÉ!', '#cbd5e1', 12);
+              this.spawnAfterimages3D(target, target.facing);
+              this.spawnRing3D(target.x, target.y, 75, 0xfacc15, 240);
+              this.spawnFloatingText(target.x, target.y, 'NÉ CHUẨN!', '#facc15', 12);
             }
             continue;
           }
@@ -3202,8 +3294,9 @@ export class Arena3DEngine {
     resetFrameCloneBudget();
     this.nebulaFx.update(dtMs / 1000);
 
-    // 1. Update 60 Rigged 3D GLB Warriors (Frustum Culling + 60Hz/10Hz Mixer Throttling)
+    // 1. Update 60 Rigged 3D GLB Warriors (Frustum Culling + 60Hz/4-Group Mixer Throttling)
     const animDtSec = Math.min(dtMs / 1000, 0.05);
+    this.updateWeather3D(animDtSec, nowSec);
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
       if (rig) {

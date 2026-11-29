@@ -6,12 +6,14 @@ import {
   Emitter,
   Life,
   Mass,
+  PointZone,
   Position,
   RadialVelocity,
   Radius,
   Rate,
   Scale,
   Span,
+  SphereZone,
   SpriteRenderer,
   System,
   Vector3D,
@@ -35,7 +37,7 @@ function createGlowSpriteTexture(): THREE.CanvasTexture {
 }
 
 const WEAPON_PALETTE: Record<FighterClassId, { c1: string; c2: string; speed: number; spread: number }> = {
-  sword: { c1: '#38bdf8', c2: '#e0f2fe', speed: 340, spread: 95 },
+  sword: { c1: '#38bdf8', c2: '#fde047', speed: 340, spread: 95 },
   assassin: { c1: '#c026d3', c2: '#f472b6', speed: 420, spread: 130 },
   greatsword: { c1: '#ff5500', c2: '#facc15', speed: 290, spread: 150 },
   spear: { c1: '#0ea5e9', c2: '#67e8f9', speed: 460, spread: 45 },
@@ -68,8 +70,7 @@ export class NebulaVfxEngine {
     angle: number,
     isHeavy: boolean
   ): void {
-    // Cap concurrent emitters for smooth 60 FPS
-    if (this.activeEmitters.length >= 18) return;
+    if (this.activeEmitters.length >= 16) return;
 
     const pal = WEAPON_PALETTE[classId];
     const count = isHeavy ? 18 : 11;
@@ -84,9 +85,7 @@ export class NebulaVfxEngine {
         new Life(isHeavy ? 0.52 : 0.36),
         new Body(new THREE.Sprite(this.spriteMat)),
         new Radius(isHeavy ? 14 : 10, isHeavy ? 22 : 16),
-        new Position(
-          new THREE.Vector3(x + dirX * 26, 26, y + dirZ * 26) as unknown as any
-        ),
+        new Position(new PointZone(x + dirX * 26, 26, y + dirZ * 26)),
         new RadialVelocity(
           new Span(pal.speed * 0.7, pal.speed * 1.15),
           new Vector3D(dirX, 0.28, dirZ),
@@ -105,7 +104,7 @@ export class NebulaVfxEngine {
   }
 
   public emitParryBurst(x: number, y: number): void {
-    if (this.activeEmitters.length >= 22) return;
+    if (this.activeEmitters.length >= 20) return;
     const emitter = new Emitter();
     emitter
       .setRate(new Rate(new Span(22, 26), new Span(0.01)))
@@ -114,7 +113,7 @@ export class NebulaVfxEngine {
         new Life(0.5),
         new Body(new THREE.Sprite(this.spriteMat)),
         new Radius(12, 20),
-        new Position(new THREE.Vector3(x, 28, y) as unknown as any),
+        new Position(new SphereZone(x, 28, y, 10)),
         new RadialVelocity(new Span(240, 420), new Vector3D(0, 1, 0), 180),
       ])
       .setBehaviours([

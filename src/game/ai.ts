@@ -259,7 +259,7 @@ export function updateBotAI(
     bot.aggroMemoryTimer = 4000;
   }
 
-  // === PRIORITY 1: REACTIVE MELEE DEFENSE (PARRY / DASH) ===
+  // === PRIORITY 1: REACTIVE MELEE DEFENSE (60% 45-DEG FLANK DODGE -> COUNTER_STRIKE / <=25% PARRY) ===
   if (
     !ignoreEnemies &&
     nearestEnemy &&
@@ -268,32 +268,29 @@ export function updateBotAI(
     nearestEnemy.attack.weaponClassId !== 'archer' &&
     nearestEnemy.attack.weaponClassId !== 'tangmen'
   ) {
-    const threatRange = nearestEnemy.attack.range + bot.radius + 32;
+    const threatRange = nearestEnemy.attack.range + bot.radius + 36;
     if (enemyDist <= threatRange) {
       const timeLeft = nearestEnemy.attack.startupMs - nearestEnemy.attack.timer;
       if (timeLeft <= 210 && timeLeft >= 15) {
         const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
         bot.facing = angleToEnemy;
 
-        const parryChance =
-          (nearestEnemy.attack.kind !== 'light' ? 0.46 : 0.28) * bot.aiSkillLevel;
-
-        if (!effectiveIsRanged && !isUnarmed && bot.parryCooldown <= 0 && Math.random() < parryChance) {
-          bot.aiIntention = 'Canh Parry';
-          actions.triggerParry(bot);
+        const roll = Math.random();
+        // 60% Né chéo góc 45 độ ra sườn/sau lưng đối thủ -> bật cờ COUNTER_STRIKE!
+        if (roll < 0.6 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST) {
+          bot.aiIntention = effectiveIsRanged ? 'Lướt lùi giữ cự ly' : 'Né chéo 45° phản công!';
+          const dodgeAngle = effectiveIsRanged
+            ? angleToEnemy + Math.PI
+            : angleToEnemy + Math.PI * 0.25 * bot.aiStrafeDir;
+          bot.counterStrikeTimer = 700;
+          actions.triggerDash(bot, dodgeAngle);
           return;
         }
 
-        if (
-          bot.dashCooldown <= 0 &&
-          bot.stamina >= DASH_STAMINA_COST &&
-          Math.random() < 0.4 * bot.aiSkillLevel
-        ) {
-          bot.aiIntention = effectiveIsRanged ? 'Lướt lùi giữ cự ly' : 'Lướt né đòn';
-          const dodgeAngle = effectiveIsRanged
-            ? angleToEnemy + Math.PI
-            : angleToEnemy + Math.PI * 0.55 * bot.aiStrafeDir;
-          actions.triggerDash(bot, dodgeAngle);
+        // Giới hạn canh Parry thụ động tối đa 25%
+        if (!effectiveIsRanged && !isUnarmed && bot.parryCooldown <= 0 && roll < 0.85) {
+          bot.aiIntention = 'Canh Parry phản đòn';
+          actions.triggerParry(bot);
           return;
         }
       }
@@ -519,46 +516,99 @@ export function updateBotAI(
       return;
     }
 
-    // --- MELEE AI (6-8 HIT RAPID COMBOS!) ---
+    // --- ACTIVE MELEE AI: ANTI-STALEMATE (1.0s INITIATE_RUSH) + COUNTER_STRIKE + STAMINA RECOVERY ---
+    bot.combatIdleTimer += dtMs;
+    if (bot.counterStrikeTimer > 0) bot.counterStrikeTimer = Math.max(0, bot.counterStrikeTimer - dtMs);
+    if (bot.staminaRetreatTimer > 0) bot.staminaRetreatTimer = Math.max(0, bot.staminaRetreatTimer - dtMs);
+
+    // Stamina < 20 -> Trigger Ultimate to recover stamina OR retreat lightly for 1.5s
+    if (bot.stamina < 20 && bot.staminaRetreatTimer <= 0) {
+      if (bot.ultimateId && bot.ultimateCooldown <= 0) {
+        bot.stamina = Math.min(bot.maxStamina, bot.stamina + 50);
+        bot.aiIntention = 'Tung Chiêu Cuối hồi thể lực!';
+        actions.triggerUltimate(bot, angleToEnemy);
+        return;
+      }
+      bot.staminaRetreatTimer = 1500;
+    }
+    if (bot.staminaRetreatTimer > 0 && bot.stamina < 45) {
+      const backAngle = angleToEnemy + Math.PI + bot.aiStrafeDir * 0.25;
+      bot.vx = Math.cos(backAngle) * moveSpd * 0.85;
+      bot.vy = Math.sin(backAngle) * moveSpd * 0.85;
+      bot.aiIntention = 'Lùi nhẹ hồi thể lực';
+      return;
+    }
+
+    // NHỊP 3: COUNTER_STRIKE ngay sau khi né chéo 45 độ!
+    if (bot.counterStrikeTimer > 0) {
+      if (enemyDist <= effectiveRange + 32) {
+        bot.aiIntention = 'COUNTER_STRIKE phản công!';
+        bot.combatIdleTimer = 0;
+        const cKind: AttackKind = !isUnarmed && bot.specialCooldown <= 0 ? 'special' : 'heavy';
+        actions.startAttack(bot, cKind, angleToEnemy);
+        bot.counterStrikeTimer = 0;
+        return;
+      }
+      bot.aiIntention = 'Lao vào sườn phản công!';
+      bot.vx = Math.cos(angleToEnemy) * moveSpd * 1.15;
+      bot.vy = Math.sin(angleToEnemy) * moveSpd * 1.15;
+      return;
+    }
+
+    // Punish staggered enemy with rapid combo!
     if (nearestEnemy.staggerTimer > 0) {
-      if (enemyDist <= effectiveRange + 20) {
-        bot.aiIntention = 'Nối chuỗi Combo 8 thức!';
+      if (enemyDist <= effectiveRange + 24) {
+        bot.aiIntention = 'Nối chuỗi Combo tốc độ cao!';
+        bot.combatIdleTimer = 0;
         const nextKind: AttackKind =
-          bot.comboStep >= 5 && bot.specialCooldown <= 0
+          bot.comboStep >= 4 && bot.specialCooldown <= 0
             ? 'special'
-            : bot.comboStep >= 3
+            : bot.comboStep >= 2
             ? 'heavy'
             : 'light';
         actions.startAttack(bot, nextKind, angleToEnemy);
         return;
       } else {
         bot.aiIntention = 'Lao tới nối Combo';
-        bot.vx = Math.cos(angleToEnemy) * moveSpd * 1.08;
-        bot.vy = Math.sin(angleToEnemy) * moveSpd * 1.08;
+        bot.vx = Math.cos(angleToEnemy) * moveSpd * 1.12;
+        bot.vy = Math.sin(angleToEnemy) * moveSpd * 1.12;
         return;
       }
     }
 
-    if (enemyDist > effectiveRange + 95) {
-      bot.aiIntention = 'Áp sát giao tranh';
-      const approachAngle = angleToEnemy + bot.aiStrafeDir * 0.18;
-      bot.vx = Math.cos(approachAngle) * moveSpd;
-      bot.vy = Math.sin(approachAngle) * moveSpd;
+    // ANTI-STALEMATE (> 1.0s chưa ra đòn -> BẮT BUỘC INITIATE_RUSH lao lên phủ đầu!)
+    const mustRush = bot.combatIdleTimer >= 1000;
+    if (mustRush || enemyDist > effectiveRange + 35) {
+      bot.aiIntention = mustRush ? 'INITIATE_RUSH lao lên phủ đầu!' : 'Áp sát tung 3 thức';
+      bot.vx = Math.cos(angleToEnemy) * moveSpd * (mustRush ? 1.14 : 1.04);
+      bot.vy = Math.sin(angleToEnemy) * moveSpd * (mustRush ? 1.14 : 1.04);
+      if (mustRush && enemyDist > effectiveRange + 65 && bot.dashCooldown <= 0 && bot.stamina >= DASH_STAMINA_COST + 15) {
+        actions.triggerDash(bot, angleToEnemy);
+        return;
+      }
+      if (enemyDist <= effectiveRange + 28) {
+        bot.combatIdleTimer = 0;
+        const openKind: AttackKind =
+          !isUnarmed && bot.specialCooldown <= 0 && Math.random() < 0.4 ? 'special' : 'light';
+        actions.startAttack(bot, openKind, angleToEnemy);
+      }
       return;
     }
 
-    const strafeAngle = angleToEnemy + Math.PI * 0.5 * bot.aiStrafeDir;
-    bot.vx = Math.cos(strafeAngle) * moveSpd * 0.72;
-    bot.vy = Math.sin(strafeAngle) * moveSpd * 0.72;
-    bot.aiIntention = isUnarmed ? 'Đấu quyền cước' : 'Đấu chiêu cận chiến';
+    // Close-quarters active exchange (75% aggressive offense)
+    const strafeAngle = angleToEnemy + Math.PI * 0.35 * bot.aiStrafeDir;
+    bot.vx = Math.cos(strafeAngle) * moveSpd * 0.78;
+    bot.vy = Math.sin(strafeAngle) * moveSpd * 0.78;
+    bot.aiIntention = isUnarmed ? 'Đấu quyền cước' : 'Xả combo 3 thức!';
 
-    const attackChance = 0.12 + bot.aiSkillLevel * 0.065;
-    if (enemyDist <= effectiveRange + 24 && Math.random() < attackChance) {
+    const attackChance = 0.24 + bot.aiSkillLevel * 0.1;
+    if (enemyDist <= effectiveRange + 28 && Math.random() < attackChance) {
+      bot.combatIdleTimer = 0;
       let kind: AttackKind = 'light';
-      if (!isUnarmed && bot.specialCooldown <= 0 && Math.random() < 0.3) {
+      if (!isUnarmed && bot.specialCooldown <= 0 && Math.random() < 0.34) {
         kind = 'special';
         bot.aiIntention = 'Tung tuyệt chiêu!';
-      } else if (Math.random() < 0.3) {
+      } else if (Math.random() < 0.36) {
         kind = 'heavy';
         bot.aiIntention = 'Tung đòn nặng!';
       }

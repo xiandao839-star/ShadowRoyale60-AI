@@ -205,8 +205,7 @@ function createSunlitStoneTexture(): THREE.CanvasTexture {
 }
 
 /**
- * High-Resolution Seamless 1024px Tile Texture:
- * Mossy Tiên Hiệp meadow + carved ancient Bagua cobblestone + tiny wildflowers!
+ * Organic Natural Meadow Micro-Detail Texture (ZERO checkered squares!)
  */
 function createSeamlessTileTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const s = 1024;
@@ -215,60 +214,49 @@ function createSeamlessTileTexture(maxAnisotropy: number): THREE.CanvasTexture {
   c.height = s;
   const ctx = c.getContext('2d')!;
 
-  // Rich sunlit moss green meadow base
   ctx.fillStyle = '#477a3e';
   ctx.fillRect(0, 0, s, s);
 
-  // Seamless grass blades & moss tufts
-  for (let i = 0; i < 900; i++) {
+  // Soft organic grass & soil noise patches (no grid lines!)
+  for (let i = 0; i < 1400; i++) {
     const x = (i * 317 + 53) % s;
     const y = (i * 613 + 97) % s;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(104, 168, 76, 0.34)' : 'rgba(42, 82, 36, 0.28)';
+    ctx.fillStyle =
+      i % 3 === 0
+        ? 'rgba(104, 168, 76, 0.24)'
+        : i % 3 === 1
+        ? 'rgba(42, 82, 36, 0.22)'
+        : 'rgba(130, 118, 74, 0.14)';
     ctx.beginPath();
-    ctx.arc(x, y, 8 + (i % 16), 0, Math.PI * 2);
+    ctx.arc(x, y, 10 + (i % 24), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Carved Ancient Stone Paving Tiles (warm sandstone #a89474)
-  ctx.strokeStyle = 'rgba(72, 58, 38, 0.28)';
-  ctx.lineWidth = 3;
-  const step = 128;
-  for (let gy = 0; gy < s; gy += step) {
-    for (let gx = 0; gx < s; gx += step) {
-      if (((gx + gy) / step) % 3 === 0) {
-        ctx.fillStyle = 'rgba(176, 152, 114, 0.36)';
-        ctx.fillRect(gx + 4, gy + 4, step - 8, step - 8);
-        ctx.strokeRect(gx + 4, gy + 4, step - 8, step - 8);
-        // Bagua octagonal inner carving
-        ctx.beginPath();
-        ctx.arc(gx + step / 2, gy + step / 2, step * 0.26, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Tiny Tiên Hiệp wildflowers
+  // Tiny wildflowers
   const flCols = ['#fde047', '#f472b6', '#ffffff', '#fb923c'];
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 180; i++) {
     const x = (i * 499 + 19) % s;
     const y = (i * 827 + 71) % s;
     ctx.fillStyle = flCols[i % flCols.length];
     ctx.beginPath();
-    ctx.arc(x, y, 2.5 + (i % 2), 0, Math.PI * 2);
+    ctx.arc(x, y, 2.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(24, 24);
+  tex.repeat.set(16, 16);
   tex.anisotropy = Math.min(8, maxAnisotropy);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 /**
- * Bright Daylight 16,000 x 16,000px Stylized MOBA Ground with Seamless Tile Base & Crystal Turquoise River
+ * 3-Biome Blended 16,000 x 16,000px Terrain:
+ * 1) Tuyết Sơn Phương Bắc (North / Northwest Icy Snowfield)
+ * 2) Sa Mạc Cổ Thành (East / Southeast Golden Dunes)
+ * 3) Thảo Nguyên & Rừng Trúc Mưa Rơi (West / Center Meadow + 3D Bagua Arena)
  */
 export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const texSize = 2048;
@@ -280,17 +268,54 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   const cx = texSize / 2;
   const cy = texSize / 2;
 
-  // 1. Transparent-friendly Moss Green Grass Base (lets seamless 1024px tile show through!)
   ctx.clearRect(0, 0, texSize, texSize);
 
-  // ZONE 1: Thôn Trấn Cổ Mái Ngói (Warm Ancient Sandstone #b89f78)
-  ctx.fillStyle = 'rgba(184, 159, 120, 0.78)';
+  // BIOME 1: TUYẾT SƠN PHƯƠNG BẮC (North / Northwest Blended Snowfield)
+  const snowGrad = ctx.createRadialGradient(
+    4200 * scale,
+    2800 * scale,
+    900 * scale,
+    5200 * scale,
+    3400 * scale,
+    6600 * scale
+  );
+  snowGrad.addColorStop(0, 'rgba(232, 245, 255, 0.96)');
+  snowGrad.addColorStop(0.58, 'rgba(196, 224, 242, 0.88)');
+  snowGrad.addColorStop(1, 'rgba(196, 224, 242, 0)');
+  ctx.fillStyle = snowGrad;
+  ctx.fillRect(0, 0, texSize, texSize);
+
+  // BIOME 2: SA MẠC CỔ THÀNH (East / Southeast Blended Golden Sand Dunes)
+  const desertGrad = ctx.createRadialGradient(
+    12600 * scale,
+    11800 * scale,
+    1000 * scale,
+    12200 * scale,
+    11200 * scale,
+    6900 * scale
+  );
+  desertGrad.addColorStop(0, 'rgba(226, 186, 108, 0.95)');
+  desertGrad.addColorStop(0.6, 'rgba(198, 152, 78, 0.85)');
+  desertGrad.addColorStop(1, 'rgba(198, 152, 78, 0)');
+  ctx.fillStyle = desertGrad;
+  ctx.fillRect(0, 0, texSize, texSize);
+
+  // Subtle wavy sand dune lines in Eastern Desert
+  ctx.strokeStyle = 'rgba(164, 118, 48, 0.32)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 24; i++) {
+    const sy = (7800 + i * 320) * scale;
+    ctx.beginPath();
+    ctx.moveTo(8600 * scale, sy);
+    ctx.quadraticCurveTo(12200 * scale, sy - 26, 15800 * scale, sy + 18);
+    ctx.stroke();
+  }
+
+  // ZONE 1: Thôn Trấn Cổ Mái Ngói (Warm Ancient Sandstone)
+  ctx.fillStyle = 'rgba(184, 159, 120, 0.58)';
   ctx.beginPath();
-  ctx.arc(3600 * scale, 3200 * scale, 2250 * scale, 0, Math.PI * 2);
+  ctx.arc(3600 * scale, 3200 * scale, 2100 * scale, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#8b6f47';
-  ctx.lineWidth = 5;
-  ctx.stroke();
 
   // ZONE 2: Đỉnh Kiếm Các (NE Ancient Grey Mountain Terrace)
   const mtGrad = ctx.createRadialGradient(

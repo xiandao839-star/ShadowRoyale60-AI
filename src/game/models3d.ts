@@ -36,6 +36,7 @@ export interface FighterRig3D {
   auraRing: THREE.Mesh;
   focusRing: THREE.Mesh;
   telegraphMesh: THREE.Mesh;
+  lineTelegraphMesh: THREE.Mesh;
   parryArc: THREE.Mesh;
   hyperRing: THREE.Mesh;
   kimChungDome: THREE.Mesh;
@@ -332,6 +333,24 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   kimChungDome.visible = false;
   root.add(kimChungDome);
 
+  const lineTelegraphGeo = new THREE.PlaneGeometry(1, 1);
+  lineTelegraphGeo.translate(0.5, 0, 0);
+  const lineTelegraphMesh = new THREE.Mesh(
+    lineTelegraphGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  lineTelegraphMesh.rotation.x = -Math.PI / 2;
+  lineTelegraphMesh.position.y = 2.6;
+  lineTelegraphMesh.visible = false;
+  root.add(lineTelegraphMesh);
+
   const rig: FighterRig3D = {
     root,
     modelHolder,
@@ -347,6 +366,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     auraRing,
     focusRing,
     telegraphMesh,
+    lineTelegraphMesh,
     parryArc,
     hyperRing,
     kimChungDome,
@@ -604,7 +624,8 @@ export function updateFighterRig3D(
     switchAnim(rig, desired, 0.11);
     rig.mixerAccumDt += dtSec;
     const isInCameraView = distToCam <= 1150;
-    if (isInCameraView || rig.mixerAccumDt >= 0.1) {
+    const frameGroup = Math.floor(nowSec * 60) & 3;
+    if (isInCameraView || (f.id & 3) === frameGroup) {
       rig.mixer.update(rig.mixerAccumDt);
       rig.mixerAccumDt = 0;
     }
@@ -616,19 +637,35 @@ export function updateFighterRig3D(
   const auraHex = tier >= 5 ? 0xef4444 : tier >= 3 ? 0xfacc15 : 0x10b981;
   (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
 
-  // Ground Telegraph Cone during attack startup
-  if (f.attack && f.attack.phase === 'startup') {
-    const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs));
-    rig.telegraphMesh.visible = true;
-    rig.telegraphMesh.rotation.z = -f.attack.angle;
-    const sc = Math.max(48, Math.min(f.attack.range, 190));
-    rig.telegraphMesh.scale.set(sc, sc, 1);
-    (rig.telegraphMesh.material as THREE.MeshBasicMaterial).color.setHex(
-      f.attack.hyperArmor ? 0xff5500 : 0xf43f5e
-    );
-    (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.3 + p * 0.35;
+  // Ground Skill Telegraphs (Fan for melee, Long Cyan Line for Spear/Archer/Tangmen!)
+  if (f.attack && (f.attack.phase === 'startup' || f.attack.phase === 'active')) {
+    const wc = f.attack.weaponClassId;
+    const isLinear = wc === 'spear' || wc === 'archer' || wc === 'tangmen';
+    const p =
+      f.attack.phase === 'startup'
+        ? Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs))
+        : 1;
+    if (isLinear) {
+      rig.telegraphMesh.visible = false;
+      rig.lineTelegraphMesh.visible = true;
+      rig.lineTelegraphMesh.rotation.z = -f.attack.angle;
+      const len = Math.max(120, Math.min(f.attack.range, 360));
+      rig.lineTelegraphMesh.scale.set(len, 22, 1);
+      (rig.lineTelegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.36 + p * 0.4;
+    } else {
+      rig.lineTelegraphMesh.visible = false;
+      rig.telegraphMesh.visible = true;
+      rig.telegraphMesh.rotation.z = -f.attack.angle;
+      const sc = Math.max(72, Math.min(f.attack.range * 1.25, 210));
+      rig.telegraphMesh.scale.set(sc, sc, 1);
+      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).color.setHex(
+        f.attack.hyperArmor ? 0xff5500 : 0xf43f5e
+      );
+      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.34 + p * 0.38;
+    }
   } else {
     rig.telegraphMesh.visible = false;
+    rig.lineTelegraphMesh.visible = false;
   }
 
   // Combat Aura States
