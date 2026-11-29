@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CLASS_CONFIGS, RARITY_CONFIGS } from './constants';
-import { getCachedCharacterGLB } from './glbAssets';
+import { RARITY_CONFIGS } from './constants';
+import { CharacterModelType, getCachedCharacterGLB, getCachedWeaponGLB } from './glbAssets';
 import { Fighter, FighterClassId } from './types';
 
 let clonesThisFrame = 0;
@@ -19,8 +19,7 @@ export interface FighterRig3D {
   currentAnim: AnimKey | null;
   rightArmBone: THREE.Object3D | null;
   handSlotR: THREE.Object3D | null;
-  capeMesh: THREE.Mesh | null;
-  armorMat: THREE.MeshStandardMaterial;
+  modelType: CharacterModelType;
   weaponPivot: THREE.Group;
   weaponMeshes: Partial<Record<FighterClassId, THREE.Group>>;
   displayedWeaponClass: FighterClassId | null;
@@ -118,235 +117,26 @@ function addOutline(mesh: THREE.Mesh, scale = 1.11): void {
 }
 
 /**
- * Detailed Oversized Wuxia Weapons mounted on Mixamo RightHand bone (cm-scale)
+ * Mounts real 3D GLB Weapon (/models/weapons/*.glb) directly on character RightHand bone!
+ * Mixamo rigs (Soldier/Michelle) use cm bone space (~100x), CesiumMan uses meter bone space (~1x).
  */
-function buildHandWeaponMesh(wClass: FighterClassId): THREE.Group {
+function buildHandWeaponGLB(wClass: FighterClassId, modelType: CharacterModelType): THREE.Group | null {
+  const glb = getCachedWeaponGLB(wClass);
+  if (!glb) return null;
+
   const grp = new THREE.Group();
-  const color = ELEMENTAL_GLOW[wClass];
-  const silverMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
-    emissive: color,
-    emissiveIntensity: 0.72,
-    metalness: 0.9,
-    roughness: 0.16,
-  });
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    metalness: 0.88,
-    roughness: 0.22,
-  });
-  const glowMat = new THREE.MeshBasicMaterial({ color });
-  const redMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const baseScale = modelType === 'cesium' ? 1.15 : 108;
+  const classScale =
+    wClass === 'greatsword' ? 1.25 : wClass === 'spear' || wClass === 'monk' ? 1.32 : 1.05;
+  glb.scale.setScalar(baseScale * classScale);
 
-  if (wClass === 'sword' || wClass === 'assassin') {
-    const len = wClass === 'sword' ? 135 : 92;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(30, 6, 9), goldMat);
-    guard.position.set(0, 12, 0);
-    grp.add(guard);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(8, len, 4), silverMat);
-    blade.position.set(0, 14 + len * 0.5, 0);
-    grp.add(blade);
-    const bloodGroove = new THREE.Mesh(new THREE.BoxGeometry(2.2, len * 0.72, 10), glowMat);
-    bloodGroove.position.set(0, 14 + len * 0.44, 0);
-    grp.add(bloodGroove);
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(4.5, 22, 5), redMat);
-    tassel.rotation.x = Math.PI;
-    tassel.position.set(0, -15, 0);
-    grp.add(tassel);
-  } else if (wClass === 'greatsword') {
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(42, 9, 13), goldMat);
-    guard.position.set(0, 14, 0);
-    grp.add(guard);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(24, 172, 7), silverMat);
-    blade.position.set(0, 100, 0);
-    grp.add(blade);
-    const fireEdge = new THREE.Mesh(new THREE.BoxGeometry(8, 162, 9), glowMat);
-    fireEdge.position.set(13, 100, 0);
-    grp.add(fireEdge);
-  } else if (wClass === 'spear' || wClass === 'monk') {
-    // 1.6x character height (~275cm) long shaft!
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.5, 275, 6), goldMat);
-    shaft.position.set(0, 112, 0);
-    grp.add(shaft);
-    if (wClass === 'spear') {
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(11, 48, 4), silverMat);
-      tip.position.set(0, 260, 0);
-      grp.add(tip);
-      const tassel = new THREE.Mesh(new THREE.ConeGeometry(10, 30, 6), redMat);
-      tassel.rotation.x = Math.PI;
-      tassel.position.set(0, 228, 0);
-      grp.add(tassel);
-    } else {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(20, 3.6, 6, 12), glowMat);
-      ring.position.set(0, 250, 0);
-      grp.add(ring);
-    }
-  } else if (wClass === 'archer') {
-    const bow = new THREE.Mesh(new THREE.TorusGeometry(68, 4.8, 6, 16, Math.PI), silverMat);
-    bow.rotation.z = -Math.PI / 2;
-    bow.position.set(0, 10, 24);
-    grp.add(bow);
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 132, 4), glowMat);
-    str.position.set(0, 10, 24);
-    grp.add(str);
+  if (wClass === 'archer') {
+    glb.rotation.set(Math.PI * 0.48, Math.PI * 0.5, 0);
   } else {
-    const fan = new THREE.Mesh(
-      new THREE.CylinderGeometry(64, 7, 4, 9, 1, false, -0.85, 1.7),
-      glowMat
-    );
-    fan.rotation.x = Math.PI / 2;
-    fan.position.set(0, 34, 15);
-    grp.add(fan);
+    glb.rotation.set(Math.PI * 0.45, 0, 0);
   }
-
-  grp.rotation.x = Math.PI * 0.46;
+  grp.add(glb);
   return grp;
-}
-
-/**
- * Multi-layer 3D Wuxia Armor, Engraved Gold-Trim Chestplate, Dragon/Tiger Pauldrons,
- * Natural Skin Face (#f1c27d) with Bamboo Hat / Mask / Plumed Helm & Soft Swaying Cape!
- */
-function attachMultiLayerWuxiaGear(
-  cloned: THREE.Group,
-  classId: FighterClassId,
-  armorMat: THREE.MeshStandardMaterial
-): { capeMesh: THREE.Mesh | null } {
-  const cfg = CLASS_CONFIGS[classId];
-  const elemColor = ELEMENTAL_GLOW[classId];
-
-  const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    metalness: 0.85,
-    roughness: 0.22,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xf1c27d,
-    roughness: 0.65,
-    metalness: 0.05,
-  });
-  const glowMat = new THREE.MeshBasicMaterial({ color: elemColor });
-  const redMat = new THREE.MeshStandardMaterial({
-    color: 0xdc2626,
-    emissive: 0x991b1b,
-    emissiveIntensity: 0.3,
-    roughness: 0.55,
-  });
-  const darkClothMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.78,
-  });
-
-  // 1. Engraved Chestplate + Gold Trim + Soft Swaying Fabric Cape on Spine2
-  let capeMesh: THREE.Mesh | null = null;
-  const spine2 = cloned.getObjectByName('mixamorig:Spine2') ?? cloned.getObjectByName('mixamorigSpine2');
-  if (spine2) {
-    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(36, 38, 22), armorMat);
-    chestPlate.position.set(0, 4, 4);
-    spine2.add(chestPlate);
-
-    const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(38, 6, 24), goldTrimMat);
-    goldTrim.position.set(0, 16, 4);
-    spine2.add(goldTrim);
-
-    const chestGem = new THREE.Mesh(new THREE.OctahedronGeometry(6.5, 0), glowMat);
-    chestGem.position.set(0, 6, 17);
-    spine2.add(chestGem);
-
-    const capeMat = new THREE.MeshStandardMaterial({
-      color: classId === 'sword' ? 0xe0f2fe : cfg.cloakColor,
-      emissive: cfg.cloakColor,
-      emissiveIntensity: 0.14,
-      roughness: 0.62,
-      side: THREE.DoubleSide,
-    });
-    capeMesh = new THREE.Mesh(new THREE.PlaneGeometry(50, 112, 2, 4), capeMat);
-    capeMesh.position.set(0, -40, -18);
-    capeMesh.rotation.x = 0.26;
-    spine2.add(capeMesh);
-  }
-
-  // 2. Sculpted 3D Dragon/Tiger Shoulder Pauldrons on LeftShoulder & RightShoulder
-  const shL = cloned.getObjectByName('mixamorig:LeftShoulder') ?? cloned.getObjectByName('mixamorigLeftShoulder');
-  const shR = cloned.getObjectByName('mixamorig:RightShoulder') ?? cloned.getObjectByName('mixamorigRightShoulder');
-  const pScale = classId === 'greatsword' || classId === 'monk' ? 1.38 : 1.05;
-  if (shL) {
-    const pL = new THREE.Mesh(new THREE.ConeGeometry(14 * pScale, 26 * pScale, 6), armorMat);
-    pL.position.set(0, 13, 0);
-    pL.rotation.z = 0.68;
-    shL.add(pL);
-    const pRimL = new THREE.Mesh(new THREE.TorusGeometry(11 * pScale, 2, 6, 12), goldTrimMat);
-    pRimL.position.set(0, 8, 0);
-    shL.add(pRimL);
-  }
-  if (shR) {
-    const pR = new THREE.Mesh(new THREE.ConeGeometry(14 * pScale, 26 * pScale, 6), armorMat);
-    pR.position.set(0, 13, 0);
-    pR.rotation.z = -0.68;
-    shR.add(pR);
-    const pRimR = new THREE.Mesh(new THREE.TorusGeometry(11 * pScale, 2, 6, 12), goldTrimMat);
-    pRimR.position.set(0, 8, 0);
-    shR.add(pRimR);
-  }
-
-  // 3. Natural Skin Face (#f1c27d) + Detailed Wuxia Headgear on Head Bone
-  const head = cloned.getObjectByName('mixamorig:Head') ?? cloned.getObjectByName('mixamorigHead');
-  if (head) {
-    const face = new THREE.Mesh(new THREE.SphereGeometry(11.5, 12, 10), skinMat);
-    face.position.set(0, 9, 2);
-    head.add(face);
-
-    if (classId === 'sword' || classId === 'monk') {
-      // Woven Bamboo Hat (Nón lá trúc đan nan)
-      const hat = new THREE.Mesh(
-        new THREE.ConeGeometry(36, 16, 16),
-        new THREE.MeshStandardMaterial({ color: 0xd4b475, roughness: 0.72 })
-      );
-      hat.position.set(0, 22, 0);
-      head.add(hat);
-      const hatBand = new THREE.Mesh(new THREE.TorusGeometry(18, 2, 6, 16), glowMat);
-      hatBand.rotation.x = Math.PI / 2;
-      hatBand.position.set(0, 17, 0);
-      head.add(hatBand);
-    } else if (classId === 'greatsword') {
-      const hornL = new THREE.Mesh(new THREE.ConeGeometry(5, 24, 5), goldTrimMat);
-      hornL.position.set(-15, 20, 4);
-      hornL.rotation.z = 0.75;
-      head.add(hornL);
-      const hornR = new THREE.Mesh(new THREE.ConeGeometry(5, 24, 5), goldTrimMat);
-      hornR.position.set(15, 20, 4);
-      hornR.rotation.z = -0.75;
-      head.add(hornR);
-    } else if (classId === 'spear') {
-      const plume = new THREE.Mesh(new THREE.ConeGeometry(6.5, 40, 6), redMat);
-      plume.position.set(0, 28, -9);
-      plume.rotation.x = -0.65;
-      head.add(plume);
-    } else if (classId === 'assassin') {
-      const mask = new THREE.Mesh(new THREE.BoxGeometry(20, 9, 10), darkClothMat);
-      mask.position.set(0, 5, 10);
-      head.add(mask);
-      const headband = new THREE.Mesh(new THREE.TorusGeometry(12.2, 2.2, 6, 14), glowMat);
-      headband.rotation.x = Math.PI / 2;
-      headband.position.set(0, 13, 2);
-      head.add(headband);
-    } else if (classId === 'tangmen') {
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.5, 12, 6), goldTrimMat);
-      crown.position.set(0, 22, 0);
-      head.add(crown);
-      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(5.5, 0), glowMat);
-      gem.position.set(0, 28, 2);
-      head.add(gem);
-    } else {
-      // Archer emerald hunter headband
-      const headband = new THREE.Mesh(new THREE.TorusGeometry(12.4, 2.2, 6, 14), glowMat);
-      headband.rotation.x = Math.PI / 2;
-      headband.position.set(0, 14, 2);
-      head.add(headband);
-    }
-  }
-
-  return { capeMesh };
 }
 
 function findClip(animations: THREE.AnimationClip[], names: string[]): THREE.AnimationClip | null {
@@ -388,22 +178,14 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   auraRing.position.y = 1.8;
   root.add(auraRing);
 
-  // Tall Heroic Human Proportions (scale 54 x 72 x 54 -> broad shoulders, long legs, NEVER chibi!)
+  // Tall Realistic Human Proportions (scale 52 x 56 x 52 -> clean heroic silhouette, NEVER chibi!)
   const modelHolder = new THREE.Group();
-  modelHolder.scale.set(54, 72, 54);
+  modelHolder.scale.set(52, 56, 52);
   root.add(modelHolder);
-
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: CLASS_CONFIGS[classId].color,
-    emissive: 0x000000,
-    emissiveIntensity: 0.08,
-    metalness: 0.75,
-    roughness: 0.25,
-  });
 
   const placeholderMesh = new THREE.Mesh(
     new THREE.CapsuleGeometry(0.24, 1.2, 4, 8),
-    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 })
+    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.5 })
   );
   placeholderMesh.position.y = 0.92;
   modelHolder.add(placeholderMesh);
@@ -509,8 +291,7 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     currentAnim: null,
     rightArmBone: null,
     handSlotR: null,
-    capeMesh: null,
-    armorMat,
+    modelType: 'soldier',
     weaponPivot,
     weaponMeshes: {},
     displayedWeaponClass: null,
@@ -533,22 +314,38 @@ function tryAttachGLB(rig: FighterRig3D): void {
   const res = getCachedCharacterGLB(rig.classId);
   if (!res) return;
   rig.glbAttached = true;
+  rig.modelType = res.modelType;
   clonesThisFrame++;
 
-  const { cloned, animations } = res;
+  const { cloned, animations, modelType } = res;
   rig.placeholderMesh.visible = false;
-  // Soldier.glb faces -Z natively; flip +PI so it faces forward cleanly, keeping original textures!
-  cloned.rotation.y = Math.PI;
+
+  // Keep 100% original PBR diffuse textures, faces, hair & detailed clothing!
+  // Soldier faces -Z natively; Michelle & CesiumMan face +Z natively.
+  if (modelType === 'soldier') {
+    cloned.rotation.y = Math.PI;
+    rig.modelHolder.scale.set(52, 56, 52);
+  } else if (modelType === 'michelle') {
+    cloned.rotation.y = 0;
+    rig.modelHolder.scale.set(52, 56, 52);
+  } else {
+    cloned.rotation.y = 0;
+    rig.modelHolder.scale.set(54, 58, 54);
+  }
   rig.modelHolder.add(cloned);
 
-  // Attach multi-layer 3D Wuxia chestplate, gold trim, pauldrons, skin face, headgear & swaying cape!
-  const { capeMesh } = attachMultiLayerWuxiaGear(cloned, rig.classId, rig.armorMat);
-  rig.capeMesh = capeMesh;
-
   rig.rightArmBone =
-    cloned.getObjectByName('mixamorig:RightArm') ?? cloned.getObjectByName('mixamorigRightArm') ?? null;
+    cloned.getObjectByName('mixamorig:RightArm') ??
+    cloned.getObjectByName('mixamorigRightArm') ??
+    cloned.getObjectByName('Skeleton_arm_joint_R') ??
+    null;
+
   const handR =
-    cloned.getObjectByName('mixamorig:RightHand') ?? cloned.getObjectByName('mixamorigRightHand') ?? null;
+    cloned.getObjectByName('mixamorig:RightHand') ??
+    cloned.getObjectByName('mixamorigRightHand') ??
+    cloned.getObjectByName('Skeleton_arm_joint_R__3_') ??
+    null;
+
   if (handR) {
     rig.handSlotR = handR;
     handR.add(rig.weaponPivot);
@@ -565,9 +362,16 @@ function tryAttachGLB(rig: FighterRig3D): void {
     rig.actions[key] = action;
   };
 
-  bind('idle', ['Idle', 'idle'], 1.0);
-  bind('run', ['Run', 'run'], 1.32);
-  bind('walk', ['Walk', 'walk'], 1.15);
+  if (modelType === 'cesium') {
+    // CesiumMan ships with a single smooth locomotion clip
+    bind('idle', ['unnamed'], 0.25);
+    bind('run', ['unnamed'], 1.45);
+    bind('walk', ['unnamed'], 1.0);
+  } else {
+    bind('idle', ['Idle', 'idle'], 1.0);
+    bind('run', ['Run', 'run'], 1.32);
+    bind('walk', ['Walk', 'walk'], 1.15);
+  }
 
   if (rig.actions.idle) {
     rig.actions.idle.play();
@@ -698,35 +502,29 @@ export function updateFighterRig3D(
   rig.root.position.set(f.x, 0, f.y);
   rig.modelHolder.rotation.y = Math.PI / 2 - f.facing;
 
-  // Live Armor Plate Rarity Upgrade (only on the metallic armor plates, never flat over skin!)
-  const aCfg = RARITY_CONFIGS[f.armorRarity];
-  if (aCfg.tier >= 2) {
-    rig.armorMat.color.setHex(aCfg.color);
-    rig.armorMat.emissive.setHex(aCfg.color);
-    rig.armorMat.emissiveIntensity = 0.16 + aCfg.tier * 0.1;
-  } else {
-    rig.armorMat.color.setHex(CLASS_CONFIGS[f.classId].color);
-    rig.armorMat.emissive.setHex(0x000000);
-    rig.armorMat.emissiveIntensity = 0.06;
-  }
-
   const activeSlot = f.weapons[f.activeWeaponIdx];
   const wantWeapon = activeSlot ? activeSlot.classId : null;
-  if (rig.displayedWeaponClass !== wantWeapon) {
+  if (rig.glbAttached && (rig.displayedWeaponClass !== wantWeapon || (wantWeapon && !rig.weaponMeshes[wantWeapon]))) {
     if (rig.displayedWeaponClass && rig.weaponMeshes[rig.displayedWeaponClass]) {
       rig.weaponMeshes[rig.displayedWeaponClass]!.visible = false;
     }
-    rig.displayedWeaponClass = wantWeapon;
     if (wantWeapon) {
       let wm = rig.weaponMeshes[wantWeapon];
       if (!wm) {
-        wm = buildHandWeaponMesh(wantWeapon);
-        rig.weaponMeshes[wantWeapon] = wm;
-        rig.weaponPivot.add(wm);
+        const built = buildHandWeaponGLB(wantWeapon, rig.modelType);
+        if (built) {
+          wm = built;
+          rig.weaponMeshes[wantWeapon] = wm;
+          rig.weaponPivot.add(wm);
+        }
       }
-      wm.visible = true;
-      rig.weaponPivot.visible = true;
+      if (wm) {
+        rig.displayedWeaponClass = wantWeapon;
+        wm.visible = true;
+        rig.weaponPivot.visible = true;
+      }
     } else {
+      rig.displayedWeaponClass = null;
       rig.weaponPivot.visible = false;
     }
   }
@@ -742,13 +540,6 @@ export function updateFighterRig3D(
       rig.mixer.update(rig.mixerAccumDt);
       rig.mixerAccumDt = 0;
     }
-  }
-
-  // Soft Fabric Cape Sway proportional to speed
-  if (rig.capeMesh) {
-    const speedFactor = Math.min(1, speed / 300);
-    rig.capeMesh.rotation.x =
-      0.22 + speedFactor * 0.42 + (f.dashTimer > 0 ? 0.35 : 0) + Math.sin(nowSec * (5 + speedFactor * 7) + f.id) * 0.12;
   }
 
   // Upper-Body Attack Swing & Parry Guard Pose layered on RightArm bone

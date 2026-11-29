@@ -9,15 +9,41 @@ export interface LoadedGLB {
   animations: THREE.AnimationClip[];
 }
 
+export type CharacterModelType = 'soldier' | 'michelle' | 'cesium';
+
 const CLASS_MODEL_PATH: Record<FighterClassId, string> = {
-  sword: '/models/Soldier.glb',
-  assassin: '/models/Soldier.glb',
-  greatsword: '/models/Soldier.glb',
-  spear: '/models/Soldier.glb',
-  archer: '/models/Soldier.glb',
-  tangmen: '/models/Soldier.glb',
-  monk: '/models/Soldier.glb',
+  sword: '/models/chars/Soldier.glb',
+  greatsword: '/models/chars/Soldier.glb',
+  spear: '/models/chars/CesiumMan.glb',
+  monk: '/models/chars/CesiumMan.glb',
+  assassin: '/models/chars/Michelle.glb',
+  archer: '/models/chars/Michelle.glb',
+  tangmen: '/models/chars/Michelle.glb',
 };
+
+const WEAPON_MODEL_PATH: Record<FighterClassId, string> = {
+  sword: '/models/weapons/Sword.glb',
+  greatsword: '/models/weapons/Greatsword.glb',
+  spear: '/models/weapons/Spear.glb',
+  archer: '/models/weapons/Bow.glb',
+  monk: '/models/weapons/Staff.glb',
+  tangmen: '/models/weapons/Staff.glb',
+  assassin: '/models/weapons/Dagger.glb',
+};
+
+export const ENV_MODEL_PATHS = {
+  bridge: '/models/env/Bridge_Stone.glb',
+  chest: '/models/env/Chest.glb',
+  desertRuins: '/models/env/Desert_Ruins.glb',
+  mountainGreen: '/models/env/Mountain_Green.glb',
+  mountainSnow: '/models/env/Mountain_Snow.glb',
+  pagodaHouse: '/models/env/Pagoda_House.glb',
+  pineSnow: '/models/env/PineTree_Snow.glb',
+  rockDesert: '/models/env/Rock_Desert.glb',
+  rockMoss: '/models/env/Rock_Moss.glb',
+  treeForest: '/models/env/Tree_Forest.glb',
+  watchTower: '/models/env/WatchTower.glb',
+} as const;
 
 const loader = new GLTFLoader();
 const glbCache = new Map<string, LoadedGLB>();
@@ -79,10 +105,8 @@ export function loadGLB(path: string): Promise<LoadedGLB | null> {
 export function preloadAllGLBModels(): void {
   const paths = new Set<string>([
     ...Object.values(CLASS_MODEL_PATH),
-    '/models/chest_gold.glb',
-    '/models/torch_lit.glb',
-    '/models/pillar.glb',
-    '/models/Horse.glb',
+    ...Object.values(WEAPON_MODEL_PATH),
+    ...Object.values(ENV_MODEL_PATHS),
   ]);
   for (const path of paths) {
     void loadGLB(path);
@@ -91,23 +115,36 @@ export function preloadAllGLBModels(): void {
 
 export function getCachedCharacterGLB(
   classId: FighterClassId
-): { cloned: THREE.Group; animations: THREE.AnimationClip[] } | null {
+): { cloned: THREE.Group; animations: THREE.AnimationClip[]; modelType: CharacterModelType } | null {
   const path = CLASS_MODEL_PATH[classId];
   const asset = glbCache.get(path);
   if (!asset) return null;
+
+  const modelType: CharacterModelType = path.includes('Michelle')
+    ? 'michelle'
+    : path.includes('CesiumMan')
+      ? 'cesium'
+      : 'soldier';
+
+  // Michelle uses identical Mixamo bone names (`mixamorig:...`) as Soldier.glb!
+  // Share Soldier.glb's smooth Idle/Walk/Run clips onto Michelle once Soldier is cached.
+  let animations = asset.animations;
+  if (modelType === 'michelle') {
+    const soldier = glbCache.get('/models/chars/Soldier.glb');
+    if (soldier && soldier.animations.length > 0) {
+      animations = soldier.animations;
+    }
+  }
+
   const cloned = SkeletonUtils.clone(asset.scene) as THREE.Group;
-  return { cloned, animations: asset.animations };
+  return { cloned, animations, modelType };
 }
 
-export function loadCharacterGLB(
-  classId: FighterClassId
-): Promise<{ cloned: THREE.Group; animations: THREE.AnimationClip[] } | null> {
-  const path = CLASS_MODEL_PATH[classId];
-  return loadGLB(path).then((asset) => {
-    if (!asset) return null;
-    const cloned = SkeletonUtils.clone(asset.scene) as THREE.Group;
-    return { cloned, animations: asset.animations };
-  });
+export function getCachedWeaponGLB(classId: FighterClassId): THREE.Group | null {
+  const path = WEAPON_MODEL_PATH[classId];
+  const asset = glbCache.get(path);
+  if (!asset) return null;
+  return asset.scene.clone(true);
 }
 
 export function loadPropGLB(path: string): Promise<THREE.Group | null> {

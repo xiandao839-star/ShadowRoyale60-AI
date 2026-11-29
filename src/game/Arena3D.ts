@@ -323,16 +323,16 @@ export class Arena3DEngine {
     this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Selective Explosive VFX Bloom (strength 1.1, radius 0.4, threshold 0.82)
+    // 5B. Crisp Selective Glow Bloom (strength 0.45, radius 0.35, threshold 0.92 — zero character glare!)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      1.1,
-      0.4,
-      0.82
+      0.45,
+      0.35,
+      0.92
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -3426,9 +3426,9 @@ export class Arena3DEngine {
       this.camZ += (targetFighter.y + this.lookAheadZ - this.camZ) * lerp;
     }
 
-    // 45-Degree Heroic Camera Angle (clearly shows tall warriors, faces, armor, capes & 3D scenery!)
-    const camHeight = 415 / this.currentZoom;
-    const camBackZ = 420 / this.currentZoom;
+    // 48-Degree Heroic Camera Angle (atan2(445, 400) ≈ 48° — clearly shows faces, hair, outfits & GLB weapons!)
+    const camHeight = 445 / this.currentZoom;
+    const camBackZ = 400 / this.currentZoom;
 
     let shakeX = 0;
     let shakeZ = 0;
