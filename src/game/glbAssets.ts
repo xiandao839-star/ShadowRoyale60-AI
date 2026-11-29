@@ -9,16 +9,16 @@ export interface LoadedGLB {
   animations: THREE.AnimationClip[];
 }
 
-export type CharacterModelType = 'soldier' | 'michelle' | 'cesium';
+export type CharacterModelType = 'soldier' | 'warrior';
 
 const CLASS_MODEL_PATH: Record<FighterClassId, string> = {
-  sword: '/models/chars/Soldier.glb',
-  greatsword: '/models/chars/Soldier.glb',
-  spear: '/models/chars/CesiumMan.glb',
-  monk: '/models/chars/CesiumMan.glb',
-  assassin: '/models/chars/Michelle.glb',
-  archer: '/models/chars/Michelle.glb',
-  tangmen: '/models/chars/Michelle.glb',
+  sword: '/assets3d/soldier.glb',
+  greatsword: '/assets3d/soldier.glb',
+  assassin: '/assets3d/soldier.glb',
+  archer: '/assets3d/soldier.glb',
+  spear: '/assets3d/warrior.glb',
+  monk: '/assets3d/warrior.glb',
+  tangmen: '/assets3d/warrior.glb',
 };
 
 const WEAPON_MODEL_PATH: Record<FighterClassId, string> = {
@@ -120,24 +120,9 @@ export function getCachedCharacterGLB(
   const asset = glbCache.get(path);
   if (!asset) return null;
 
-  const modelType: CharacterModelType = path.includes('Michelle')
-    ? 'michelle'
-    : path.includes('CesiumMan')
-      ? 'cesium'
-      : 'soldier';
-
-  // Michelle uses identical Mixamo bone names (`mixamorig:...`) as Soldier.glb!
-  // Share Soldier.glb's smooth Idle/Walk/Run clips onto Michelle once Soldier is cached.
-  let animations = asset.animations;
-  if (modelType === 'michelle') {
-    const soldier = glbCache.get('/models/chars/Soldier.glb');
-    if (soldier && soldier.animations.length > 0) {
-      animations = soldier.animations;
-    }
-  }
-
+  const modelType: CharacterModelType = path.includes('warrior') ? 'warrior' : 'soldier';
   const cloned = SkeletonUtils.clone(asset.scene) as THREE.Group;
-  return { cloned, animations, modelType };
+  return { cloned, animations: asset.animations, modelType };
 }
 
 export function getCachedWeaponGLB(classId: FighterClassId): THREE.Group | null {

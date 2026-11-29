@@ -571,98 +571,29 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
-  // Procedural PBR Micro-Detail, Tangent-Space NormalMap & RoughnessMap (generated once!)
-  const pSize = 512;
-  const hCanvas = document.createElement('canvas');
-  hCanvas.width = pSize;
-  hCanvas.height = pSize;
-  const hctx = hCanvas.getContext('2d')!;
-  hctx.fillStyle = '#c8c8c8';
-  hctx.fillRect(0, 0, pSize, pSize);
-  for (let i = 0; i < 3600; i++) {
-    const dx = (i * 197 + 29) % pSize;
-    const dy = (i * 353 + 71) % pSize;
-    hctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.3)' : 'rgba(55,55,55,0.26)';
-    hctx.beginPath();
-    hctx.arc(dx, dy, 2 + (i % 5), 0, Math.PI * 2);
-    hctx.fill();
-  }
-  hctx.strokeStyle = 'rgba(85,85,85,0.24)';
-  hctx.lineWidth = 2;
-  for (let y = 16; y < pSize; y += 32) {
-    hctx.beginPath();
-    hctx.moveTo(0, y);
-    hctx.bezierCurveTo(170, y - 10, 340, y + 10, pSize, y);
-    hctx.stroke();
-  }
-
-  // Compute real RGB Tangent-Space NormalMap from height canvas
-  const hData = hctx.getImageData(0, 0, pSize, pSize).data;
-  const nCanvas = document.createElement('canvas');
-  nCanvas.width = pSize;
-  nCanvas.height = pSize;
-  const nctx = nCanvas.getContext('2d')!;
-  const nImg = nctx.createImageData(pSize, pSize);
-  const nd = nImg.data;
-  const sampleH = (x: number, y: number) => hData[(((y + pSize) % pSize) * pSize + ((x + pSize) % pSize)) * 4] / 255;
-  for (let y = 0; y < pSize; y++) {
-    for (let x = 0; x < pSize; x++) {
-      const dx = (sampleH(x + 1, y) - sampleH(x - 1, y)) * 2.4;
-      const dy = (sampleH(x, y + 1) - sampleH(x, y - 1)) * 2.4;
-      const idx = (y * pSize + x) * 4;
-      nd[idx] = Math.round((-dx * 0.5 + 0.5) * 255);
-      nd[idx + 1] = Math.round((-dy * 0.5 + 0.5) * 255);
-      nd[idx + 2] = 240;
-      nd[idx + 3] = 255;
-    }
-  }
-  nctx.putImageData(nImg, 0, 0);
-
-  const detailTex = new THREE.CanvasTexture(hCanvas);
-  detailTex.wrapS = THREE.RepeatWrapping;
-  detailTex.wrapT = THREE.RepeatWrapping;
-  detailTex.repeat.set(34, 34);
-  detailTex.anisotropy = Math.min(8, maxAnisotropy);
-
-  const normalTex = new THREE.CanvasTexture(nCanvas);
-  normalTex.wrapS = THREE.RepeatWrapping;
-  normalTex.wrapT = THREE.RepeatWrapping;
-  normalTex.repeat.set(34, 34);
+  // Load REAL high-resolution grass photo texture (/assets3d/grass.jpg — ZERO dotted canvas!)
+  const texLoader = new THREE.TextureLoader();
+  const grassTex = texLoader.load('/assets3d/grass.jpg');
+  grassTex.wrapS = THREE.RepeatWrapping;
+  grassTex.wrapT = THREE.RepeatWrapping;
+  grassTex.repeat.set(64, 64);
+  grassTex.colorSpace = THREE.SRGBColorSpace;
+  grassTex.anisotropy = Math.min(8, maxAnisotropy);
 
   const ground = new THREE.Mesh(
     terrainGeo,
     new THREE.MeshStandardMaterial({
       vertexColors: true,
-      map: detailTex,
-      normalMap: normalTex,
-      normalScale: new THREE.Vector2(1.8, 1.8),
-      roughnessMap: detailTex,
-      roughness: 0.88,
-      metalness: 0.04,
+      map: grassTex,
+      roughness: 0.9,
+      metalness: 0.02,
     })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
 
-  // River, roads & landmark overlay layer on top of textured 3D terrain
-  const overlayMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
-    new THREE.MeshStandardMaterial({
-      map: diffTex,
-      normalMap: normalTex,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      transparent: true,
-      opacity: 0.72,
-      roughness: 0.86,
-      metalness: 0.03,
-      depthWrite: false,
-    })
-  );
-  overlayMesh.position.z = 0.28;
-  overlayMesh.receiveShadow = true;
-  ground.add(overlayMesh);
-
+  void diffTex;
   void bumpTex;
   void createSeamlessTileTexture;
   return ground;
@@ -708,52 +639,27 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   worldGroup.add(arenaGroup);
 
   const pbrLoader = new THREE.TextureLoader();
-  const waterNorm = pbrLoader.load('/textures/waternormals.jpg');
+  const waterNorm = pbrLoader.load('/assets3d/waternormals.jpg');
   waterNorm.wrapS = THREE.RepeatWrapping;
   waterNorm.wrapT = THREE.RepeatWrapping;
 
-  // Carved Ivory-Grey Granite Slab Texture (#d6d3cb) with subtle concentric Bagua rings
-  const granC = document.createElement('canvas');
-  granC.width = 512;
-  granC.height = 512;
-  const gctx = granC.getContext('2d')!;
-  gctx.fillStyle = '#d6d3cb';
-  gctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 900; i++) {
-    const gx = (i * 211 + 17) % 512;
-    const gy = (i * 389 + 43) % 512;
-    gctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(120,115,105,0.12)';
-    gctx.fillRect(gx, gy, 5, 5);
-  }
-  gctx.strokeStyle = 'rgba(130, 126, 118, 0.38)';
-  gctx.lineWidth = 2.5;
-  for (const r of [90, 145, 195, 240]) {
-    gctx.beginPath();
-    gctx.arc(256, 256, r, 0, Math.PI * 2);
-    gctx.stroke();
-  }
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    gctx.beginPath();
-    gctx.moveTo(256 + Math.cos(a) * 90, 256 + Math.sin(a) * 90);
-    gctx.lineTo(256 + Math.cos(a) * 245, 256 + Math.sin(a) * 245);
-    gctx.stroke();
-  }
-  const graniteTex = new THREE.CanvasTexture(granC);
-  graniteTex.colorSpace = THREE.SRGBColorSpace;
+  const stoneArenaTex = pbrLoader.load('/assets3d/stone.jpg');
+  stoneArenaTex.wrapS = THREE.RepeatWrapping;
+  stoneArenaTex.wrapT = THREE.RepeatWrapping;
+  stoneArenaTex.repeat.set(10, 10);
+  stoneArenaTex.colorSpace = THREE.SRGBColorSpace;
 
   const arenaStoneMat = new THREE.MeshStandardMaterial({
-    map: graniteTex,
-    bumpMap: graniteTex,
-    bumpScale: 3.5,
-    color: 0xd6d3cb,
-    roughness: 0.82,
+    map: stoneArenaTex,
+    color: 0xe2e8f0,
+    roughness: 0.78,
     metalness: 0.08,
   });
   const stepMat = new THREE.MeshStandardMaterial({
+    map: stoneArenaTex,
     color: 0xbcb8ae,
-    roughness: 0.88,
-    metalness: 0.04,
+    roughness: 0.85,
+    metalness: 0.05,
   });
 
   // Tier 1: Outer Stepped Base (radius 1380)
@@ -1179,54 +1085,16 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     campfireMeshes.push(flame);
   }
 
-  // === 5. LAYERED 3D PINE, BAMBOO & SAKURA TREES (65 Trees across the 16k realm) ===
-  for (let i = 0; i < 65; i++) {
-    const tx = 650 + ((i * 1973 + 431) % (MAP_SIZE - 1300));
-    const ty = 650 + ((i * 3191 + 719) % (MAP_SIZE - 1300));
-    if (Math.hypot(tx - 8000, ty - 8000) < 1650) continue;
-    if (resolveRiverCollision(tx, ty, 80, riverSegments, bridges).blocked) continue;
-
-    obstacles.push({ id: obsSeq++, x: tx, y: ty, radius: 24, kind: 'pillar' });
-    const grp = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(5, 11, 60, 6), trunkMat);
-    trunk.position.y = 30;
-    trunk.castShadow = true;
-    grp.add(trunk);
-
-    const isSakura = i % 4 === 0;
-    const cMat = isSakura ? sakuraMat : i % 2 === 0 ? pineMat : pineLightMat;
-    for (let t = 0; t < 3; t++) {
-      const layer = new THREE.Mesh(new THREE.ConeGeometry(46 - t * 11, 20, 7), cMat);
-      layer.position.y = 54 + t * 18;
-      layer.castShadow = true;
-      grp.add(layer);
-    }
-    grp.position.set(tx, 0, ty);
-    worldGroup.add(grp);
-  }
-
-  // === 6. 64 SCULPTED FOLIAGE STEALTH BUSHES ===
+  // === 5. STEALTH BUSH ZONES (Visual trees & rocks are 100% real .glb models via InstancedMesh!) ===
+  void trunkMat;
+  void sakuraMat;
+  void pineLightMat;
   for (let i = 0; i < 64; i++) {
     const bx = 550 + ((i * 2347 + 613) % (MAP_SIZE - 1100));
     const by = 550 + ((i * 3719 + 881) % (MAP_SIZE - 1100));
     if (resolveRiverCollision(bx, by, 70, riverSegments, bridges).blocked) continue;
     const radius = 58 + (i % 3) * 10;
     bushes.push({ id: bushSeq++, x: bx, y: by, radius });
-
-    const grp = new THREE.Group();
-    for (let k = 0; k < 7; k++) {
-      const a = (k / 7) * Math.PI * 2;
-      const frond = new THREE.Mesh(
-        new THREE.ConeGeometry(radius * 0.34, radius * 0.92, 4),
-        k % 2 === 0 ? pineLightMat : pineMat
-      );
-      frond.position.set(Math.cos(a) * radius * 0.35, 13, Math.sin(a) * radius * 0.35);
-      frond.rotation.z = -Math.cos(a) * 0.55;
-      frond.rotation.x = Math.sin(a) * 0.55;
-      grp.add(frond);
-    }
-    grp.position.set(bx, 0, by);
-    worldGroup.add(grp);
   }
 
   // === 7. FLOATING SUNLIT BLOSSOM PETALS / BUTTERFLIES ===

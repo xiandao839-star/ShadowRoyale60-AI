@@ -323,16 +323,16 @@ export class Arena3DEngine {
     this.heroFillLight.position.set(MAP_SIZE / 2, 180, MAP_SIZE / 2);
     this.scene.add(this.heroFillLight);
 
-    // 5B. Crisp Selective Glow Bloom (strength 0.45, radius 0.35, threshold 0.92 — zero character glare!)
+    // 5B. Selective Explosive Glow Bloom (strength 0.68, radius 0.38, threshold 0.85)
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.45,
-      0.35,
-      0.92
+      0.68,
+      0.38,
+      0.85
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -1325,14 +1325,16 @@ export class Arena3DEngine {
     range: number,
     color: number
   ): void {
-    // Bold Multi-Layer Anime Sword-Qi Crescent Ribbon (>= 180px wide, top renderOrder = 25!)
-    const bigRange = Math.max(180, range * 1.65);
+    // Blazing 3D Crescent Sword-Qi (emissiveIntensity: 2.5 + AdditiveBlending — NEVER faint!)
+    const bigRange = Math.max(195, range * 1.75);
     const outerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.28, bigRange * 1.12, 28, 1, -arcRad / 2, arcRad),
-      new THREE.MeshBasicMaterial({
+      new THREE.RingGeometry(bigRange * 0.28, bigRange * 1.15, 28, 1, -arcRad / 2, arcRad),
+      new THREE.MeshStandardMaterial({
         color,
+        emissive: color,
+        emissiveIntensity: 2.5,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.98,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1340,17 +1342,19 @@ export class Arena3DEngine {
     );
     outerMesh.rotation.x = -Math.PI / 2;
     outerMesh.rotation.z = -angle;
-    outerMesh.position.set(x, 34, y);
+    outerMesh.position.set(x, 38, y);
     outerMesh.renderOrder = 25;
     this.fxGroup.add(outerMesh);
-    this.slashes3D.push({ mesh: outerMesh, life: 260, maxLife: 260 });
+    this.slashes3D.push({ mesh: outerMesh, life: 290, maxLife: 290 });
 
     const innerMesh = new THREE.Mesh(
-      new THREE.RingGeometry(bigRange * 0.68, bigRange * 1.0, 24, 1, -arcRad * 0.44, arcRad * 0.88),
-      new THREE.MeshBasicMaterial({
+      new THREE.RingGeometry(bigRange * 0.68, bigRange * 1.02, 24, 1, -arcRad * 0.44, arcRad * 0.88),
+      new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        emissive: 0xffffff,
+        emissiveIntensity: 2.5,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.98,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1358,12 +1362,12 @@ export class Arena3DEngine {
     );
     innerMesh.rotation.x = -Math.PI / 2;
     innerMesh.rotation.z = -angle;
-    innerMesh.position.set(x, 42, y);
+    innerMesh.position.set(x, 46, y);
     innerMesh.renderOrder = 25;
     this.fxGroup.add(innerMesh);
-    this.slashes3D.push({ mesh: innerMesh, life: 185, maxLife: 185 });
+    this.slashes3D.push({ mesh: innerMesh, life: 210, maxLife: 210 });
 
-    // Custom 3D Curved Ribbon Weapon Trail (sweeps through 3D air along blade arc!)
+    // Custom 3D Curved Ribbon Weapon Trail (emissiveIntensity: 2.5 sweeping through 3D air!)
     const segs = 14;
     const ribbonPos: number[] = [];
     const ribbonIdx: number[] = [];
@@ -1371,14 +1375,14 @@ export class Arena3DEngine {
       const t = i / segs;
       const a = angle - arcRad * 0.55 + t * arcRad * 1.1;
       const rIn = bigRange * 0.45;
-      const rOut = bigRange * 1.08;
-      const lift = Math.sin(t * Math.PI) * 32;
+      const rOut = bigRange * 1.1;
+      const lift = Math.sin(t * Math.PI) * 38;
       ribbonPos.push(
         x + Math.cos(a) * rIn,
-        32 + lift * 0.4,
+        36 + lift * 0.4,
         y + Math.sin(a) * rIn,
         x + Math.cos(a) * rOut,
-        46 + lift,
+        52 + lift,
         y + Math.sin(a) * rOut
       );
       if (i < segs) {
@@ -1391,10 +1395,12 @@ export class Arena3DEngine {
     ribbonGeo.setIndex(ribbonIdx);
     const ribbonMesh = new THREE.Mesh(
       ribbonGeo,
-      new THREE.MeshBasicMaterial({
+      new THREE.MeshStandardMaterial({
         color,
+        emissive: color,
+        emissiveIntensity: 2.5,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.95,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1402,7 +1408,10 @@ export class Arena3DEngine {
     );
     ribbonMesh.renderOrder = 26;
     this.fxGroup.add(ribbonMesh);
-    this.slashes3D.push({ mesh: ribbonMesh, life: 240, maxLife: 240 });
+    this.slashes3D.push({ mesh: ribbonMesh, life: 260, maxLife: 260 });
+
+    // Shockwave Ring expanding across ground on every slash!
+    this.spawnRing3D(x + Math.cos(angle) * (bigRange * 0.5), y + Math.sin(angle) * (bigRange * 0.5), 78, color, 260);
 
     // Vệt cháy đen nứt toác dưới mặt đất (Ground Scorch Crack)!
     const scorch = new THREE.Mesh(
@@ -2441,7 +2450,7 @@ export class Arena3DEngine {
     this.updateTraps(dtMs);
     this.updateSkySwords(dtMs);
 
-    // Fighter separation
+    // Fighter separation — minimum 140px spacing so solo fighters NEVER stack or clip together!
     for (let i = 0; i < this.fighters.length; i++) {
       const a = this.fighters[i];
       if (!a.alive) continue;
@@ -2450,7 +2459,7 @@ export class Arena3DEngine {
         if (!b.alive) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const minDist = a.radius + b.radius;
+        const minDist = Math.max(140, a.radius + b.radius);
         const d2 = dx * dx + dy * dy;
         if (d2 < minDist * minDist && d2 > 0.01) {
           const d = Math.sqrt(d2);
@@ -2885,7 +2894,7 @@ export class Arena3DEngine {
 
     if (atk.phase === 'active') {
       if (!isRanged) {
-        const hitRange = atk.range + FIGHTER_RADIUS;
+        const hitRange = Math.max(175, atk.range + FIGHTER_RADIUS);
         const hitRangeSq = hitRange * hitRange;
 
         for (const target of this.fighters) {

@@ -13,7 +13,6 @@ type AnimKey = 'idle' | 'run' | 'walk';
 export interface FighterRig3D {
   root: THREE.Group;
   modelHolder: THREE.Group;
-  placeholderMesh: THREE.Mesh;
   mixer: THREE.AnimationMixer | null;
   actions: Partial<Record<AnimKey, THREE.AnimationAction>>;
   currentAnim: AnimKey | null;
@@ -125,9 +124,9 @@ function buildHandWeaponGLB(wClass: FighterClassId, modelType: CharacterModelTyp
   if (!glb) return null;
 
   const grp = new THREE.Group();
-  const baseScale = modelType === 'cesium' ? 1.15 : 108;
+  const baseScale = modelType === 'warrior' ? 1.18 : 110;
   const classScale =
-    wClass === 'greatsword' ? 1.25 : wClass === 'spear' || wClass === 'monk' ? 1.32 : 1.05;
+    wClass === 'greatsword' ? 1.28 : wClass === 'spear' || wClass === 'monk' ? 1.35 : 1.08;
   glb.scale.setScalar(baseScale * classScale);
 
   if (wClass === 'archer') {
@@ -178,17 +177,10 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   auraRing.position.y = 1.8;
   root.add(auraRing);
 
-  // Tall Realistic Human Proportions (scale 52 x 56 x 52 -> clean heroic silhouette, NEVER chibi!)
+  // Tall Realistic Human Proportions (scale 55 x 62 x 55 — zero geometric capsule!)
   const modelHolder = new THREE.Group();
-  modelHolder.scale.set(52, 56, 52);
+  modelHolder.scale.set(55, 62, 55);
   root.add(modelHolder);
-
-  const placeholderMesh = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.24, 1.2, 4, 8),
-    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.5 })
-  );
-  placeholderMesh.position.y = 0.92;
-  modelHolder.add(placeholderMesh);
 
   const weaponPivot = new THREE.Group();
 
@@ -208,37 +200,15 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
 
   const telegraphMesh = new THREE.Mesh(
     GEO.telegraphCone,
-    new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      transparent: true,
-      opacity: 0.44,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
+    new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0 })
   );
-  telegraphMesh.rotation.x = -Math.PI / 2;
-  telegraphMesh.position.y = 2.4;
   telegraphMesh.visible = false;
-  root.add(telegraphMesh);
 
-  const lineTelegraphGeo = new THREE.PlaneGeometry(1, 1);
-  lineTelegraphGeo.translate(0.5, 0, 0);
   const lineTelegraphMesh = new THREE.Mesh(
-    lineTelegraphGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.48,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0 })
   );
-  lineTelegraphMesh.rotation.x = -Math.PI / 2;
-  lineTelegraphMesh.position.y = 2.6;
   lineTelegraphMesh.visible = false;
-  root.add(lineTelegraphMesh);
 
   const parryArc = new THREE.Mesh(
     GEO.parryArc,
@@ -285,7 +255,6 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   return {
     root,
     modelHolder,
-    placeholderMesh,
     mixer: null,
     actions: {},
     currentAnim: null,
@@ -318,19 +287,14 @@ function tryAttachGLB(rig: FighterRig3D): void {
   clonesThisFrame++;
 
   const { cloned, animations, modelType } = res;
-  rig.placeholderMesh.visible = false;
 
-  // Keep 100% original PBR diffuse textures, faces, hair & detailed clothing!
-  // Soldier faces -Z natively; Michelle & CesiumMan face +Z natively.
+  // Keep 100% original PBR diffuse textures & skeletal rig from soldier.glb / warrior.glb!
   if (modelType === 'soldier') {
     cloned.rotation.y = Math.PI;
-    rig.modelHolder.scale.set(52, 56, 52);
-  } else if (modelType === 'michelle') {
-    cloned.rotation.y = 0;
-    rig.modelHolder.scale.set(52, 56, 52);
+    rig.modelHolder.scale.set(55, 62, 55);
   } else {
     cloned.rotation.y = 0;
-    rig.modelHolder.scale.set(54, 58, 54);
+    rig.modelHolder.scale.set(58, 64, 58);
   }
   rig.modelHolder.add(cloned);
 
@@ -362,14 +326,13 @@ function tryAttachGLB(rig: FighterRig3D): void {
     rig.actions[key] = action;
   };
 
-  if (modelType === 'cesium') {
-    // CesiumMan ships with a single smooth locomotion clip
-    bind('idle', ['unnamed'], 0.25);
-    bind('run', ['unnamed'], 1.45);
+  if (modelType === 'warrior') {
+    bind('idle', ['unnamed'], 0.18);
+    bind('run', ['unnamed'], 1.5);
     bind('walk', ['unnamed'], 1.0);
   } else {
     bind('idle', ['Idle', 'idle'], 1.0);
-    bind('run', ['Run', 'run'], 1.32);
+    bind('run', ['Run', 'run'], 1.38);
     bind('walk', ['Walk', 'walk'], 1.15);
   }
 
@@ -494,13 +457,20 @@ export function updateFighterRig3D(
     return;
   }
 
-  if (!rig.glbAttached && clonesThisFrame < 2) {
+  if (!rig.glbAttached && clonesThisFrame < 8) {
     tryAttachGLB(rig);
   }
 
   rig.root.visible = true;
   rig.root.position.set(f.x, 0, f.y);
-  rig.modelHolder.rotation.y = Math.PI / 2 - f.facing;
+
+  // Smooth 360-degree Martial Spin during active slash swings!
+  let attackSpin = 0;
+  if (f.attack && f.attack.phase === 'active') {
+    const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs));
+    attackSpin = p * Math.PI * 2;
+  }
+  rig.modelHolder.rotation.y = Math.PI / 2 - f.facing + attackSpin;
 
   const activeSlot = f.weapons[f.activeWeaponIdx];
   const wantWeapon = activeSlot ? activeSlot.classId : null;
@@ -531,7 +501,7 @@ export function updateFighterRig3D(
 
   const speed = Math.hypot(f.vx, f.vy);
   if (rig.mixer) {
-    const desired: AnimKey = speed > 18 || f.dashTimer > 0 ? 'run' : 'idle';
+    const desired: AnimKey = speed > 12 || f.dashTimer > 0 ? 'run' : 'idle';
     switchAnim(rig, desired, 0.12);
     rig.mixerAccumDt += dtSec;
     const isInCameraView = distToCam <= 1150;
@@ -555,9 +525,9 @@ export function updateFighterRig3D(
           ? Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs))
           : 0;
       if (f.attack.phase === 'startup') {
-        rig.rightArmBone.rotation.x = -1.45 * p;
+        rig.rightArmBone.rotation.x = -1.55 * p;
       } else if (f.attack.phase === 'active') {
-        rig.rightArmBone.rotation.x = -1.45 + p * 2.5;
+        rig.rightArmBone.rotation.x = -1.55 + p * 2.8;
       }
     }
   }
@@ -567,37 +537,6 @@ export function updateFighterRig3D(
   const tier = RARITY_CONFIGS[activeSlot ? activeSlot.rarity : f.weaponRarity].tier;
   const auraHex = tier >= 5 ? 0xef4444 : tier >= 3 ? 0xfacc15 : 0x2dd4bf;
   (rig.auraRing.material as THREE.MeshBasicMaterial).color.setHex(auraHex);
-
-  // Ground Skill Telegraphs (Red-orange fan / Cyan-blue linear arrow)
-  if (f.attack && (f.attack.phase === 'startup' || f.attack.phase === 'active')) {
-    const wc = f.attack.weaponClassId;
-    const isLinear = wc === 'spear' || wc === 'archer' || wc === 'tangmen';
-    const p =
-      f.attack.phase === 'startup'
-        ? Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs))
-        : 1;
-    if (isLinear) {
-      rig.telegraphMesh.visible = false;
-      rig.lineTelegraphMesh.visible = true;
-      rig.lineTelegraphMesh.rotation.z = -f.attack.angle;
-      const len = Math.max(120, Math.min(f.attack.range, 360));
-      rig.lineTelegraphMesh.scale.set(len, 22, 1);
-      (rig.lineTelegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.36 + p * 0.4;
-    } else {
-      rig.lineTelegraphMesh.visible = false;
-      rig.telegraphMesh.visible = true;
-      rig.telegraphMesh.rotation.z = -f.attack.angle;
-      const sc = Math.max(72, Math.min(f.attack.range * 1.25, 210));
-      rig.telegraphMesh.scale.set(sc, sc, 1);
-      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).color.setHex(
-        f.attack.hyperArmor ? 0xff5500 : 0xf43f5e
-      );
-      (rig.telegraphMesh.material as THREE.MeshBasicMaterial).opacity = 0.34 + p * 0.38;
-    }
-  } else {
-    rig.telegraphMesh.visible = false;
-    rig.lineTelegraphMesh.visible = false;
-  }
 
   rig.focusRing.visible = isFocused;
   if (isFocused) {
