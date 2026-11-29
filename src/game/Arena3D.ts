@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { NebulaVfxEngine } from './nebulaFx';
-import { getCharacterSpriteTexture } from './spriteAssets';
+import { preloadAllGLBModels } from './glbAssets';
 import {
   BOT_COUNT,
   CLASS_CONFIGS,
@@ -249,7 +249,7 @@ export class Arena3DEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.95;
     this.renderer.domElement.style.position = 'fixed';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100vw';
@@ -327,6 +327,7 @@ export class Arena3DEngine {
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
     this.nebulaFx = new NebulaVfxEngine(this.scene);
+    preloadAllGLBModels();
 
     // 6. Build Ground Plane & 3 Multi-Zone Storm Walls
     this.buildBrightGround();
@@ -1149,31 +1150,28 @@ export class Arena3DEngine {
     const activeSlot = f.weapons[f.activeWeaponIdx];
     const wClass = activeSlot ? activeSlot.classId : f.classId;
     const color = CLASS_CONFIGS[wClass].color;
-    const tex = getCharacterSpriteTexture(wClass);
-    const flip = Math.cos(f.facing) >= 0 ? 1 : -1;
-    const size = wClass === 'greatsword' || wClass === 'monk' ? 116 : 106;
+    const afterGeo = new THREE.CapsuleGeometry(14, 42, 4, 8);
 
     for (let k = 1; k <= 3; k++) {
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: tex,
+      const mesh = new THREE.Mesh(
+        afterGeo,
+        new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.65 - k * 0.14,
+          opacity: 0.62 - k * 0.14,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         })
       );
-      sprite.position.set(
+      mesh.position.set(
         f.x - Math.cos(evadeAngle) * (k * 34),
-        52,
+        40,
         f.y - Math.sin(evadeAngle) * (k * 34)
       );
-      sprite.scale.set(flip * size, size, 1);
-      sprite.renderOrder = 22;
-      this.fxGroup.add(sprite);
+      mesh.renderOrder = 22;
+      this.fxGroup.add(mesh);
       this.afterimages3D.push({
-        mesh: sprite,
+        mesh,
         life: 240 + k * 75,
         maxLife: 240 + k * 75,
       });
@@ -2116,14 +2114,26 @@ export class Arena3DEngine {
       f.x = clamp(f.x, 48, MAP_SIZE - 48);
       f.y = clamp(f.y, 48, MAP_SIZE - 48);
 
-      // Physical Impassable River Collision (Forces crossing over the 4 Bridges!)
+      // Wall Sliding along River Banks (guides bot smoothly toward bridges instead of stalling!)
       const riverHit = resolveRiverCollision(f.x, f.y, f.radius, this.riverSegments, this.bridges);
       if (riverHit.blocked) {
         f.x += riverHit.pushX;
         f.y += riverHit.pushY;
+        const pLen = Math.hypot(riverHit.pushX, riverHit.pushY);
+        if (pLen > 0.001) {
+          const nx = riverHit.pushX / pLen;
+          const ny = riverHit.pushY / pLen;
+          const dot = f.vx * nx + f.vy * ny;
+          if (dot < 0) {
+            const slideVx = f.vx - dot * nx;
+            const slideVy = f.vy - dot * ny;
+            f.x += slideVx * dtSec * 0.85;
+            f.y += slideVy * dtSec * 0.85;
+          }
+        }
       }
 
-      // Obstacles (House Walls, Mountains, Pillars, Trees)
+      // Smooth Wall Sliding around Obstacles (House Walls, Mountains, Pillars, Trees)
       for (const obs of this.obstacles) {
         const dx = f.x - obs.x;
         const dy = f.y - obs.y;
@@ -2131,9 +2141,18 @@ export class Arena3DEngine {
         const d2 = dx * dx + dy * dy;
         if (d2 < minDist * minDist && d2 > 0.001) {
           const d = Math.sqrt(d2);
+          const nx = dx / d;
+          const ny = dy / d;
           const push = minDist - d;
-          f.x += (dx / d) * push;
-          f.y += (dy / d) * push;
+          f.x += nx * push;
+          f.y += ny * push;
+          const dot = f.vx * nx + f.vy * ny;
+          if (dot < 0) {
+            const slideVx = f.vx - dot * nx;
+            const slideVy = f.vy - dot * ny;
+            f.x += slideVx * dtSec * 0.65;
+            f.y += slideVy * dtSec * 0.65;
+          }
         }
       }
 
@@ -3165,10 +3184,11 @@ export class Arena3DEngine {
   private update3DVisuals(dtMs: number, nowSec: number): void {
     this.nebulaFx.update(dtMs / 1000);
 
-    // 1. Update 60 2.5D Billboard Warrior Rigs
+    // 1. Update 60 Rigged 3D GLB Warriors (THREE.AnimationMixer)
+    const animDtSec = Math.min(dtMs / 1000, 0.05);
     for (const f of this.fighters) {
       const rig = this.fighterRigs.get(f.id);
-      if (rig) updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec);
+      if (rig) updateFighterRig3D(rig, f, f.id === this.focusedBotId, nowSec, animDtSec);
     }
 
     // 2. Rotate Floating Skill Scrolls & 3D Loot Drops

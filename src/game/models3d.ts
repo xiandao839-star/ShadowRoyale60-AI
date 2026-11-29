@@ -1,12 +1,32 @@
 import * as THREE from 'three';
 import { CLASS_CONFIGS, RARITY_CONFIGS } from './constants';
-import { getCharacterSpriteTexture } from './spriteAssets';
+import { loadCharacterGLB } from './glbAssets';
 import { Fighter, FighterClassId } from './types';
+
+type AnimKey =
+  | 'idle'
+  | 'run'
+  | 'attack1H'
+  | 'attack2H'
+  | 'attackDual'
+  | 'attackRanged'
+  | 'attackUnarmed'
+  | 'dodge'
+  | 'block'
+  | 'hit'
+  | 'death';
 
 export interface FighterRig3D {
   root: THREE.Group;
-  sprite: THREE.Sprite;
-  spriteMat: THREE.SpriteMaterial;
+  modelHolder: THREE.Group;
+  placeholderMesh: THREE.Mesh;
+  mixer: THREE.AnimationMixer | null;
+  actions: Partial<Record<AnimKey, THREE.AnimationAction>>;
+  currentAnim: AnimKey | null;
+  handSlotR: THREE.Object3D | null;
+  weaponPivot: THREE.Group;
+  weaponMeshes: Partial<Record<FighterClassId, THREE.Group>>;
+  displayedWeaponClass: FighterClassId | null;
   shadowDisc: THREE.Mesh;
   auraRing: THREE.Mesh;
   focusRing: THREE.Mesh;
@@ -14,8 +34,7 @@ export interface FighterRig3D {
   parryArc: THREE.Mesh;
   hyperRing: THREE.Mesh;
   kimChungDome: THREE.Mesh;
-  displayedClass: FighterClassId;
-  flipSign: number;
+  deathPlayed: boolean;
 }
 
 // Procedural Rotating Golden/Elemental Rune Circle Texture under feet
@@ -48,7 +67,7 @@ function createRuneRingTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-// Soft radial shadow disc under each 2.5D character sprite
+// Soft radial shadow disc under each 3D character
 function createSoftShadowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128;
@@ -66,7 +85,6 @@ function createSoftShadowTexture(): THREE.CanvasTexture {
 const RUNE_TEX = createRuneRingTexture();
 const SHADOW_TEX = createSoftShadowTexture();
 
-// Elemental glow colors per weapon class
 export const ELEMENTAL_GLOW: Record<FighterClassId, number> = {
   sword: 0x38bdf8,
   assassin: 0xc026d3,
@@ -78,13 +96,13 @@ export const ELEMENTAL_GLOW: Record<FighterClassId, number> = {
 };
 
 const GEO = {
-  shadowDisc: new THREE.PlaneGeometry(78, 78),
+  shadowDisc: new THREE.PlaneGeometry(76, 76),
   auraRing: new THREE.PlaneGeometry(88, 88),
-  focusRing: new THREE.RingGeometry(48, 56, 32),
+  focusRing: new THREE.RingGeometry(46, 54, 32),
   telegraphCone: new THREE.CircleGeometry(1, 18, -Math.PI * 0.38, Math.PI * 0.76),
-  parryArc: new THREE.TorusGeometry(46, 4.2, 8, 24, Math.PI * 0.9),
-  hyperRing: new THREE.TorusGeometry(44, 3.6, 8, 24),
-  kimChungDome: new THREE.SphereGeometry(54, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
+  parryArc: new THREE.TorusGeometry(44, 4.0, 8, 24, Math.PI * 0.9),
+  hyperRing: new THREE.TorusGeometry(42, 3.4, 8, 24),
+  kimChungDome: new THREE.SphereGeometry(52, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65),
   swordBlade: new THREE.ConeGeometry(4.5, 48, 4),
   greatswordBlade: new THREE.BoxGeometry(9, 4, 54),
 };
@@ -100,11 +118,95 @@ function addOutline(mesh: THREE.Mesh, scale = 1.11): void {
   mesh.add(out);
 }
 
+function buildHandWeaponMesh(wClass: FighterClassId): THREE.Group {
+  const grp = new THREE.Group();
+  const color = ELEMENTAL_GLOW[wClass];
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: color,
+    emissiveIntensity: 0.75,
+    metalness: 0.85,
+    roughness: 0.2,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.88,
+    roughness: 0.25,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color });
+
+  // Scale relative to KayKit bone space (character is ~2 units tall, scaled x46 in world)
+  if (wClass === 'sword' || wClass === 'assassin') {
+    const len = wClass === 'sword' ? 1.35 : 0.95;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.1), goldMat);
+    guard.position.set(0, 0.12, 0);
+    grp.add(guard);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.08, len, 4), bladeMat);
+    blade.position.set(0, 0.15 + len * 0.5, 0);
+    grp.add(blade);
+  } else if (wClass === 'greatsword') {
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.14), goldMat);
+    guard.position.set(0, 0.14, 0);
+    grp.add(guard);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.75, 0.06), bladeMat);
+    blade.position.set(0, 1.02, 0);
+    grp.add(blade);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.65, 0.08), glowMat);
+    edge.position.set(0.11, 1.02, 0);
+    grp.add(edge);
+  } else if (wClass === 'spear' || wClass === 'monk') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 2.35, 6), goldMat);
+    shaft.position.set(0, 0.9, 0);
+    grp.add(shaft);
+    if (wClass === 'spear') {
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.45, 4), bladeMat);
+      tip.position.set(0, 2.2, 0);
+      grp.add(tip);
+      const tassel = new THREE.Mesh(
+        new THREE.ConeGeometry(0.1, 0.28, 6),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 })
+      );
+      tassel.rotation.x = Math.PI;
+      tassel.position.set(0, 1.9, 0);
+      grp.add(tassel);
+    } else {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.03, 6, 12), glowMat);
+      ring.position.set(0, 2.12, 0);
+      grp.add(ring);
+    }
+  } else if (wClass === 'archer') {
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.045, 6, 14, Math.PI), bladeMat);
+    bow.rotation.z = -Math.PI / 2;
+    bow.position.set(0, 0.1, 0.25);
+    grp.add(bow);
+  } else {
+    const fan = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.06, 0.04, 8, 1, false, -0.8, 1.6),
+      glowMat
+    );
+    fan.rotation.x = Math.PI / 2;
+    fan.position.set(0, 0.35, 0.15);
+    grp.add(fan);
+  }
+
+  // Point weapon forward along bone +Z/+Y
+  grp.rotation.x = Math.PI * 0.45;
+  return grp;
+}
+
+function findClip(animations: THREE.AnimationClip[], names: string[]): THREE.AnimationClip | null {
+  for (const name of names) {
+    const found = animations.find((a) => a.name === name);
+    if (found) return found;
+  }
+  return animations[0] ?? null;
+}
+
 export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   const elemColor = ELEMENTAL_GLOW[classId];
   const root = new THREE.Group();
 
-  // 1. Soft Oval Ground Drop Shadow (Chân Đế Tiên Hiệp)
+  // 1. Soft Oval Ground Drop Shadow
   const shadowDisc = new THREE.Mesh(
     GEO.shadowDisc,
     new THREE.MeshBasicMaterial({
@@ -114,12 +216,11 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.scale.set(1.25, 0.78, 1);
-  shadowDisc.position.y = 1.4;
-  shadowDisc.renderOrder = 3;
+  shadowDisc.scale.set(1.2, 0.8, 1);
+  shadowDisc.position.y = 1.2;
   root.add(shadowDisc);
 
-  // 2. Rotating Elemental Rune Circle Under Feet
+  // 2. Rotating Tiên Hiệp Elemental Rune Circle Under Feet
   const auraRing = new THREE.Mesh(
     GEO.auraRing,
     new THREE.MeshBasicMaterial({
@@ -132,26 +233,25 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 1.9;
-  auraRing.renderOrder = 4;
+  auraRing.position.y = 1.8;
   root.add(auraRing);
 
-  // 3. 2.5D Billboard Character Sprite (Auto white-background cutout PNG!)
-  const tex = getCharacterSpriteTexture(classId);
-  const spriteMat = new THREE.SpriteMaterial({
-    map: tex,
-    color: 0xffffff,
-    transparent: true,
-    alphaTest: 0.08,
-    depthWrite: true,
-  });
-  const sprite = new THREE.Sprite(spriteMat);
-  sprite.scale.set(108, 108, 1);
-  sprite.position.set(0, 52, 0);
-  sprite.renderOrder = 10;
-  root.add(sprite);
+  // 3. Rigged 3D GLB Model Holder (scale 46 -> ~92px tall warrior!)
+  const modelHolder = new THREE.Group();
+  modelHolder.scale.setScalar(46);
+  root.add(modelHolder);
 
-  // 4. Camera Focus Ring
+  // Lightweight placeholder until GLB finishes streaming (<0.3s)
+  const placeholderMesh = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.32, 0.9, 4, 8),
+    new THREE.MeshStandardMaterial({ color: CLASS_CONFIGS[classId].color, roughness: 0.5 })
+  );
+  placeholderMesh.position.y = 0.85;
+  modelHolder.add(placeholderMesh);
+
+  const weaponPivot = new THREE.Group();
+
+  // 4. Focus / Telegraph / Parry / HyperArmor / KimChung Rings
   const focusRing = new THREE.Mesh(
     GEO.focusRing,
     new THREE.MeshBasicMaterial({
@@ -162,30 +262,26 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   focusRing.rotation.x = -Math.PI / 2;
-  focusRing.position.y = 2.4;
-  focusRing.renderOrder = 5;
+  focusRing.position.y = 2.2;
   focusRing.visible = false;
   root.add(focusRing);
 
-  // 5. Attack Telegraph Cone
   const telegraphMesh = new THREE.Mesh(
     GEO.telegraphCone,
     new THREE.MeshBasicMaterial({
       color: 0xf43f5e,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   telegraphMesh.rotation.x = -Math.PI / 2;
-  telegraphMesh.position.y = 2.6;
-  telegraphMesh.renderOrder = 5;
+  telegraphMesh.position.y = 2.4;
   telegraphMesh.visible = false;
   root.add(telegraphMesh);
 
-  // 6. Parry Golden Shield Arc
   const parryArc = new THREE.Mesh(
     GEO.parryArc,
     new THREE.MeshBasicMaterial({
@@ -198,11 +294,9 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   parryArc.rotation.x = Math.PI / 2;
   parryArc.rotation.z = -Math.PI * 0.4;
   parryArc.position.y = 42;
-  parryArc.renderOrder = 18;
   parryArc.visible = false;
   root.add(parryArc);
 
-  // 7. Hyper Armor Ring
   const hyperRing = new THREE.Mesh(
     GEO.hyperRing,
     new THREE.MeshBasicMaterial({
@@ -214,11 +308,9 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
   );
   hyperRing.rotation.x = Math.PI / 2;
   hyperRing.position.y = 32;
-  hyperRing.renderOrder = 16;
   hyperRing.visible = false;
   root.add(hyperRing);
 
-  // 8. Kim Chung Invulnerability Dome
   const kimChungDome = new THREE.Mesh(
     GEO.kimChungDome,
     new THREE.MeshBasicMaterial({
@@ -229,14 +321,20 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     })
   );
   kimChungDome.position.y = 10;
-  kimChungDome.renderOrder = 16;
   kimChungDome.visible = false;
   root.add(kimChungDome);
 
-  return {
+  const rig: FighterRig3D = {
     root,
-    sprite,
-    spriteMat,
+    modelHolder,
+    placeholderMesh,
+    mixer: null,
+    actions: {},
+    currentAnim: null,
+    handSlotR: null,
+    weaponPivot,
+    weaponMeshes: {},
+    displayedWeaponClass: null,
     shadowDisc,
     auraRing,
     focusRing,
@@ -244,9 +342,57 @@ export function createFighterRig3D(classId: FighterClassId): FighterRig3D {
     parryArc,
     hyperRing,
     kimChungDome,
-    displayedClass: classId,
-    flipSign: 1,
+    deathPlayed: false,
   };
+
+  // Async load & clone rigged KayKit GLB with AnimationMixer
+  void loadCharacterGLB(classId).then((res) => {
+    if (!res) return;
+    const { cloned, animations } = res;
+    placeholderMesh.visible = false;
+    modelHolder.add(cloned);
+
+    // Find right hand weapon bone slot
+    const handR = cloned.getObjectByName('handslot.r') ?? cloned.getObjectByName('hand.r') ?? null;
+    if (handR) {
+      rig.handSlotR = handR;
+      handR.add(rig.weaponPivot);
+    }
+
+    const mixer = new THREE.AnimationMixer(cloned);
+    rig.mixer = mixer;
+
+    const bind = (key: AnimKey, candidates: string[], once = false, speed = 1) => {
+      const clip = findClip(animations, candidates);
+      if (!clip) return;
+      const action = mixer.clipAction(clip);
+      action.timeScale = speed;
+      if (once) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      rig.actions[key] = action;
+    };
+
+    bind('idle', ['Idle', 'Unarmed_Idle', '2H_Melee_Idle']);
+    bind('run', ['Running_A', 'Running_B', 'Walking_A'], false, 1.2);
+    bind('attack1H', ['1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Horizontal', '1H_Melee_Attack_Stab'], true, 1.65);
+    bind('attack2H', ['2H_Melee_Attack_Chop', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Spin'], true, 1.5);
+    bind('attackDual', ['Dualwield_Melee_Attack_Chop', 'Dualwield_Melee_Attack_Slice'], true, 1.75);
+    bind('attackRanged', ['2H_Ranged_Shoot', '1H_Ranged_Shoot', 'Spellcast_Shoot'], true, 1.6);
+    bind('attackUnarmed', ['Unarmed_Melee_Attack_Punch_A', 'Unarmed_Melee_Attack_Kick'], true, 1.6);
+    bind('dodge', ['Dodge_Forward', 'Jump_Full_Short'], true, 1.5);
+    bind('block', ['Block', 'Blocking'], false, 1.2);
+    bind('hit', ['Hit_A', 'Hit_B'], true, 1.5);
+    bind('death', ['Death_A', 'Death_B'], true, 1.2);
+
+    if (rig.actions.idle) {
+      rig.actions.idle.play();
+      rig.currentAnim = 'idle';
+    }
+  });
+
+  return rig;
 }
 
 /**
@@ -334,99 +480,103 @@ export function buildLootDropMesh3D(
   return root;
 }
 
+function switchAnim(rig: FighterRig3D, target: AnimKey, fadeSec = 0.12): void {
+  if (rig.currentAnim === target) return;
+  const nextAction = rig.actions[target] ?? rig.actions.idle;
+  if (!nextAction) return;
+
+  const prevAction = rig.currentAnim ? rig.actions[rig.currentAnim] : null;
+  nextAction.reset();
+  nextAction.enabled = true;
+  nextAction.play();
+  if (prevAction && prevAction !== nextAction) {
+    prevAction.crossFadeTo(nextAction, fadeSec, true);
+  }
+  rig.currentAnim = target;
+}
+
 /**
- * Procedural 2.5D Sprite Physics Animation:
- * - Idle Breathing: scaleY oscillates 0.96 -> 1.04
- * - Run Bounce & Lean: Math.abs(Math.sin(nowSec * 14)) * 12px bounce + 15deg forward lean + auto flipX
- * - Attack Lunge & Squash: 35px forward lunge + 1.18x scale punch for 0.12s
- * - Hit Flash & Shake: white/red flash + ±8px horizontal shake for 0.1s
- * - Tiên Hiệp Pedestal: oval shadow + rotating rarity rune ring (emerald / gold / red)
+ * Updates 3D Rigged Character with THREE.AnimationMixer, smooth crossFadeTo transitions,
+ * active weapon bone attachment, and Tiên Hiệp ground aura.
  */
 export function updateFighterRig3D(
   rig: FighterRig3D,
   f: Fighter,
   isFocused: boolean,
-  nowSec: number
+  nowSec: number,
+  dtSec = 0.016
 ): void {
-  rig.root.visible = f.alive;
-  if (!f.alive) return;
+  if (!f.alive) {
+    if (!rig.deathPlayed) {
+      rig.deathPlayed = true;
+      switchAnim(rig, 'death', 0.15);
+    }
+    if (rig.mixer) rig.mixer.update(dtSec);
+    rig.focusRing.visible = false;
+    rig.telegraphMesh.visible = false;
+    rig.parryArc.visible = false;
+    rig.hyperRing.visible = false;
+    rig.kimChungDome.visible = false;
+    rig.auraRing.visible = false;
+    rig.shadowDisc.visible = false;
+    return;
+  }
 
-  // Swap 2.5D character sprite dynamically to match active weapon
+  rig.deathPlayed = false;
+  rig.root.visible = true;
+  rig.auraRing.visible = true;
+  rig.shadowDisc.visible = true;
+  rig.root.position.set(f.x, 0, f.y);
+  rig.modelHolder.rotation.y = Math.PI / 2 - f.facing;
+
+  // Update active weapon attached to handslot.r
   const activeSlot = f.weapons[f.activeWeaponIdx];
-  const wantClass = activeSlot ? activeSlot.classId : f.classId;
-  if (rig.displayedClass !== wantClass) {
-    rig.displayedClass = wantClass;
-    rig.spriteMat.map = getCharacterSpriteTexture(wantClass);
-    rig.spriteMat.needsUpdate = true;
-  }
-
-  // Auto flip left/right (scaleX = -1 / 1)
-  const cosFacing = Math.cos(f.facing);
-  if (Math.abs(cosFacing) > 0.12) {
-    rig.flipSign = cosFacing >= 0 ? 1 : -1;
-  }
-
-  const speed = Math.hypot(f.vx, f.vy);
-  const isMoving = speed > 18 || f.dashTimer > 0;
-  const baseSize = wantClass === 'greatsword' || wantClass === 'monk' ? 118 : 108;
-
-  // 1. Idle Breathing (0.96 -> 1.04) vs Run Bounce (12px) & 15deg Forward Lean
-  let scaleXMult = 1.0;
-  let scaleYMult = isMoving ? 1.0 : 1.0 + Math.sin(nowSec * 4.2 + f.id) * 0.04; // 0.96..1.04
-  const bounceY = isMoving ? Math.abs(Math.sin(nowSec * 14 + f.id)) * 12 : 0;
-  const leanRad = isMoving ? -rig.flipSign * (f.dashTimer > 0 ? 0.34 : 0.26) : 0; // ~15 deg
-
-  // 2. Attack Lunge (35px forward) & 1.18x Squash for 0.12s
-  let lungeX = 0;
-  let lungeZ = 0;
-  if (f.attack) {
-    if (f.attack.phase === 'startup') {
-      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.startupMs));
-      lungeX = -Math.cos(f.attack.angle) * (p * 10);
-      lungeZ = -Math.sin(f.attack.angle) * (p * 10);
-      scaleXMult = 0.95;
-      scaleYMult = 1.06;
-    } else if (f.attack.phase === 'active') {
-      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.activeMs));
-      const lungeDist = Math.sin(p * Math.PI) * 35;
-      lungeX = Math.cos(f.attack.angle) * lungeDist;
-      lungeZ = Math.sin(f.attack.angle) * lungeDist;
-      if (f.attack.timer <= 120) {
-        scaleXMult = 1.18;
-        scaleYMult = 1.18;
+  const wantWeapon = activeSlot ? activeSlot.classId : null;
+  if (rig.displayedWeaponClass !== wantWeapon) {
+    if (rig.displayedWeaponClass && rig.weaponMeshes[rig.displayedWeaponClass]) {
+      rig.weaponMeshes[rig.displayedWeaponClass]!.visible = false;
+    }
+    rig.displayedWeaponClass = wantWeapon;
+    if (wantWeapon) {
+      let wm = rig.weaponMeshes[wantWeapon];
+      if (!wm) {
+        wm = buildHandWeaponMesh(wantWeapon);
+        rig.weaponMeshes[wantWeapon] = wm;
+        rig.weaponPivot.add(wm);
       }
+      wm.visible = true;
+      rig.weaponPivot.visible = true;
     } else {
-      const p = Math.min(1, f.attack.timer / Math.max(1, f.attack.recoveryMs));
-      const recoil = (1 - p) * 14;
-      lungeX = Math.cos(f.attack.angle) * recoil;
-      lungeZ = Math.sin(f.attack.angle) * recoil;
+      rig.weaponPivot.visible = false;
     }
   }
 
-  // 3. Hit Flash & ±8px Horizontal Shake for 0.1s
-  let shakeX = 0;
-  if (f.hitFlashTimer > 0) {
-    shakeX = Math.sin(nowSec * 95 + f.id) * 8;
-    rig.spriteMat.color.setHex(f.hitFlashTimer > 70 ? 0xffffff : 0xff5a6e);
-  } else if (f.parryFlashTimer > 0) {
-    rig.spriteMat.color.setHex(0xfef08a);
-  } else if (f.staggerTimer > 0) {
-    rig.spriteMat.color.setHex(0x94a3b8);
-  } else {
-    rig.spriteMat.color.setHex(0xffffff);
+  // Animation State Machine -> THREE.AnimationMixer crossFadeTo
+  if (rig.mixer) {
+    const speed = Math.hypot(f.vx, f.vy);
+    let desired: AnimKey = 'idle';
+    if (f.parryWindowTimer > 0) {
+      desired = 'block';
+    } else if (f.dashTimer > 0) {
+      desired = 'dodge';
+    } else if (f.attack !== null) {
+      const wc = f.attack.weaponClassId;
+      if (wc === 'unarmed') desired = 'attackUnarmed';
+      else if (wc === 'archer' || wc === 'tangmen') desired = 'attackRanged';
+      else if (wc === 'assassin') desired = 'attackDual';
+      else if (wc === 'greatsword' || wc === 'spear' || wc === 'monk') desired = 'attack2H';
+      else desired = 'attack1H';
+    } else if (f.hitFlashTimer > 0) {
+      desired = 'hit';
+    } else if (speed > 18) {
+      desired = 'run';
+    }
+
+    switchAnim(rig, desired, 0.11);
+    rig.mixer.update(dtSec);
   }
 
-  rig.root.position.set(f.x + lungeX, 0, f.y + lungeZ);
-  rig.sprite.scale.set(
-    rig.flipSign * baseSize * scaleXMult,
-    baseSize * scaleYMult,
-    1
-  );
-  rig.sprite.position.set(shakeX, 52 + bounceY, 0);
-  rig.spriteMat.rotation = leanRad;
-  rig.spriteMat.opacity = f.stealthAlpha;
-
-  // 4. Tiên Hiệp Rotating Pedestal Aura (Emerald / Gold / Red by weapon rarity!)
+  // Rotating Tiên Hiệp Pedestal Aura (Emerald / Gold / Red by weapon rarity!)
   rig.auraRing.rotation.z = nowSec * 1.45 + f.id;
   const tier = RARITY_CONFIGS[activeSlot ? activeSlot.rarity : f.weaponRarity].tier;
   const auraHex = tier >= 5 ? 0xef4444 : tier >= 3 ? 0xfacc15 : 0x10b981;
@@ -462,5 +612,4 @@ export function updateFighterRig3D(
   rig.hyperRing.visible = f.attack !== null && f.attack.hyperArmor;
   rig.kimChungDome.visible = f.invulnerableTimer > 0;
   if (f.invulnerableTimer > 0) rig.kimChungDome.rotation.y = nowSec * 3.8;
-  void CLASS_CONFIGS[f.classId];
 }

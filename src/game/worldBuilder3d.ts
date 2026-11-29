@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MAP_SIZE } from './constants';
-import { getArenaMapTexture } from './spriteAssets';
+import { loadPropGLB } from './glbAssets';
 import { BridgeRect, Bush, Campfire, Obstacle, RiverSegment, WaterPool } from './types';
 
 export interface ChestSpot {
@@ -524,25 +524,145 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
     riverSegments.push({ x1, y1, x2, y2, halfWidth: 205 });
   }
 
-  // Central Mountain Arena (arena-map.png / .jpg) 4000x4000px in the heart of the 16k world!
-  const arenaPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(4000, 4000),
-    new THREE.MeshStandardMaterial({
-      map: getArenaMapTexture(),
-      transparent: true,
-      alphaTest: 0.05,
-      roughness: 0.82,
-      metalness: 0.05,
-    })
-  );
-  arenaPlane.rotation.x = -Math.PI / 2;
-  arenaPlane.position.set(MAP_SIZE / 2, 0.85, MAP_SIZE / 2);
-  arenaPlane.receiveShadow = true;
-  worldGroup.add(arenaPlane);
-
   const woodTex = createWoodTexture();
   const roofTex = createRedRoofTileTexture();
   const stoneTex = createSunlitStoneTexture();
+
+  // === MULTI-TIERED 3D BAGUA MOUNTAIN ARENA AT CENTER (8000, 8000) ===
+  const arenaGroup = new THREE.Group();
+  arenaGroup.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
+  worldGroup.add(arenaGroup);
+
+  const arenaStoneMat = new THREE.MeshStandardMaterial({
+    map: stoneTex,
+    color: 0xd6cfc2,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const stepMat = new THREE.MeshStandardMaterial({
+    color: 0xa89f91,
+    roughness: 0.85,
+  });
+  const jadeWaterMat = new THREE.MeshStandardMaterial({
+    color: 0x06b6d4,
+    emissive: 0x0e7490,
+    emissiveIntensity: 0.35,
+    roughness: 0.15,
+    metalness: 0.3,
+  });
+
+  // Tier 1: Outer Stepped Base (radius 1380)
+  const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(1380, 1440, 8, 8), stepMat);
+  tier1.position.y = 4;
+  tier1.receiveShadow = true;
+  arenaGroup.add(tier1);
+
+  // Tier 2: Main Carved Bagua Arena Deck (radius 1160)
+  const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(1160, 1210, 8, 8), arenaStoneMat);
+  tier2.position.y = 10;
+  tier2.receiveShadow = true;
+  arenaGroup.add(tier2);
+
+  // Glowing Cyan Bagua Ring
+  const baguaRing = new THREE.Mesh(
+    new THREE.RingGeometry(540, 580, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  baguaRing.rotation.x = -Math.PI / 2;
+  baguaRing.position.y = 14.5;
+  arenaGroup.add(baguaRing);
+
+  // Center Jade Lotus Pond (Hồ Sen Xanh Ngọc 3D)
+  const pondRim = new THREE.Mesh(new THREE.TorusGeometry(275, 18, 8, 28), stepMat);
+  pondRim.rotation.x = Math.PI / 2;
+  pondRim.position.y = 14;
+  arenaGroup.add(pondRim);
+
+  const pondWater = new THREE.Mesh(new THREE.CircleGeometry(268, 28), jadeWaterMat);
+  pondWater.rotation.x = -Math.PI / 2;
+  pondWater.position.y = 14.4;
+  arenaGroup.add(pondWater);
+
+  // 3D Lotus Pads & Pink Blossoms in Center Pond
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.65 });
+  const blossomMat = new THREE.MeshStandardMaterial({
+    color: 0xf472b6,
+    emissive: 0xbe185d,
+    emissiveIntensity: 0.25,
+  });
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const r = 75 + (i % 3) * 62;
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 2, 10), padMat);
+    pad.position.set(Math.cos(a) * r, 15.2, Math.sin(a) * r);
+    arenaGroup.add(pad);
+    if (i % 3 === 0) {
+      const flower = new THREE.Mesh(new THREE.OctahedronGeometry(11, 1), blossomMat);
+      flower.position.set(Math.cos(a) * r, 21, Math.sin(a) * r);
+      arenaGroup.add(flower);
+    }
+  }
+
+  // 8 Glowing Blue Pedestals around the Bagua Perimeter + GLB Pillars & Torches!
+  const pedGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+  });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const px = Math.cos(a) * 960;
+    const pz = Math.sin(a) * 960;
+
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(78, 92, 10, 12), stepMat);
+    ped.position.set(px, 16, pz);
+    ped.receiveShadow = true;
+    arenaGroup.add(ped);
+
+    const pedRing = new THREE.Mesh(new THREE.RingGeometry(64, 78, 20), pedGlowMat);
+    pedRing.rotation.x = -Math.PI / 2;
+    pedRing.position.set(px, 21.5, pz);
+    arenaGroup.add(pedRing);
+
+    // Mount KayKit GLB Pillar & Lit Torch on alternating pedestals
+    const outerX = Math.cos(a) * 1090;
+    const outerZ = Math.sin(a) * 1090;
+    void loadPropGLB('/models/pillar.glb').then((p) => {
+      if (!p) return;
+      p.scale.setScalar(38);
+      p.position.set(outerX, 12, outerZ);
+      arenaGroup.add(p);
+    });
+    void loadPropGLB('/models/torch_lit.glb').then((t) => {
+      if (!t) return;
+      t.scale.setScalar(36);
+      t.position.set(px, 21, pz);
+      arenaGroup.add(t);
+    });
+  }
+
+  // Drifting Mist Clouds around Mountain Perimeter
+  const cloudMat = new THREE.MeshBasicMaterial({
+    color: 0xf1f5f9,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const r = 1480 + (i % 3) * 180;
+    const cloud = new THREE.Mesh(new THREE.SphereGeometry(140 + (i % 4) * 35, 10, 8), cloudMat);
+    cloud.scale.set(1.9, 0.32, 1.3);
+    cloud.position.set(Math.cos(a) * r, 24 + (i % 3) * 18, Math.sin(a) * r);
+    arenaGroup.add(cloud);
+  }
 
   const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72 });
   const redRoofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.45 });
