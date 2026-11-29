@@ -483,53 +483,69 @@ export function buildDetailedGroundMesh(maxAnisotropy: number): THREE.Mesh {
   bumpTex.wrapT = THREE.RepeatWrapping;
   bumpTex.repeat.set(42, 42);
 
-  const texLoader = new THREE.TextureLoader();
-  const grassPbr = texLoader.load('/textures/grasslight-big.jpg');
-  grassPbr.wrapS = THREE.RepeatWrapping;
-  grassPbr.wrapT = THREE.RepeatWrapping;
-  grassPbr.repeat.set(36, 36);
-  grassPbr.anisotropy = Math.min(8, maxAnisotropy);
-  grassPbr.colorSpace = THREE.SRGBColorSpace;
-
-  const brickBumpPbr = texLoader.load('/textures/brick_bump.jpg');
-  brickBumpPbr.wrapS = THREE.RepeatWrapping;
-  brickBumpPbr.wrapT = THREE.RepeatWrapping;
-  brickBumpPbr.repeat.set(48, 48);
-
   const diffTex = new THREE.CanvasTexture(canvas);
   diffTex.anisotropy = Math.min(8, maxAnisotropy);
   diffTex.colorSpace = THREE.SRGBColorSpace;
 
+  // Vertex-Color Multi-Biome Blended Base Terrain (ZERO brick / ZERO checkered squares!)
+  const terrainGeo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, 96, 96);
+  const posAttr = terrainGeo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  const cMoss = new THREE.Color('#4d7c46');
+  const cSnow = new THREE.Color('#e2eef3');
+  const cSand = new THREE.Color('#d8b47c');
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    // PlaneGeometry lies in XY before rotateX(-PI/2): x in [-8000..8000], y in [-8000..8000]
+    const wx = posAttr.getX(i) + MAP_SIZE / 2;
+    const wz = -posAttr.getY(i) + MAP_SIZE / 2;
+
+    const snowDist = Math.hypot(wx - 4200, wz - 2800);
+    const snowW = Math.max(0, Math.min(1, 1 - (snowDist - 1200) / 5200));
+
+    const sandDist = Math.hypot(wx - 12600, wz - 11800);
+    const sandW = Math.max(0, Math.min(1, 1 - (sandDist - 1200) / 5600));
+
+    tmpCol.copy(cMoss);
+    if (snowW > 0) tmpCol.lerp(cSnow, snowW * snowW * (3 - 2 * snowW));
+    if (sandW > 0) tmpCol.lerp(cSand, sandW * sandW * (3 - 2 * sandW));
+
+    colors[i * 3] = tmpCol.r;
+    colors[i * 3 + 1] = tmpCol.g;
+    colors[i * 3 + 2] = tmpCol.b;
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
+    terrainGeo,
     new THREE.MeshStandardMaterial({
-      map: diffTex,
-      bumpMap: brickBumpPbr,
-      bumpScale: 2.2,
-      transparent: true,
-      roughness: 0.86,
-      metalness: 0.04,
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.02,
     })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   ground.receiveShadow = true;
 
-  // High-Res PBR Grass Ground underneath (mrdoob/three.js grasslight-big.jpg + bumpMap!)
-  const tileMesh = new THREE.Mesh(
+  // River, roads & landmark overlay layer on top of smooth Vertex-Color terrain
+  const overlayMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
     new THREE.MeshStandardMaterial({
-      map: grassPbr,
-      bumpMap: bumpTex,
-      bumpScale: 1.8,
+      map: diffTex,
+      transparent: true,
+      opacity: 0.72,
       roughness: 0.88,
-      metalness: 0.03,
+      metalness: 0.02,
+      depthWrite: false,
     })
   );
-  tileMesh.position.z = -0.35;
-  tileMesh.receiveShadow = true;
-  ground.add(tileMesh);
+  overlayMesh.position.z = 0.25;
+  overlayMesh.receiveShadow = true;
+  ground.add(overlayMesh);
 
+  void bumpTex;
   void createSeamlessTileTexture;
   return ground;
 }
@@ -567,57 +583,66 @@ export function populateWorldArchitecture3D(worldGroup: THREE.Group): BuiltWorld
   const roofTex = createRedRoofTileTexture();
   const stoneTex = createSunlitStoneTexture();
 
-  // === MULTI-TIERED 3D BAGUA MOUNTAIN ARENA WITH PBR STONE & REFLECTIVE LOTUS POND ===
+  // === MULTI-TIERED 3D IVORY-GREY GRANITE BAGUA ARENA (#d6d3cb) & JADE LOTUS POND (#2dd4bf) ===
   const arenaGroup = new THREE.Group();
   arenaGroup.position.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
   worldGroup.add(arenaGroup);
 
   const pbrLoader = new THREE.TextureLoader();
-  const arenaDiff = pbrLoader.load('/textures/brick_diffuse.jpg');
-  arenaDiff.wrapS = THREE.RepeatWrapping;
-  arenaDiff.wrapT = THREE.RepeatWrapping;
-  arenaDiff.repeat.set(8, 8);
-  arenaDiff.colorSpace = THREE.SRGBColorSpace;
-
-  const arenaBump = pbrLoader.load('/textures/brick_bump.jpg');
-  arenaBump.wrapS = THREE.RepeatWrapping;
-  arenaBump.wrapT = THREE.RepeatWrapping;
-  arenaBump.repeat.set(8, 8);
-
-  const arenaRough = pbrLoader.load('/textures/brick_roughness.jpg');
-  arenaRough.wrapS = THREE.RepeatWrapping;
-  arenaRough.wrapT = THREE.RepeatWrapping;
-  arenaRough.repeat.set(8, 8);
-
   const waterNorm = pbrLoader.load('/textures/waternormals.jpg');
   waterNorm.wrapS = THREE.RepeatWrapping;
   waterNorm.wrapT = THREE.RepeatWrapping;
   waterNorm.repeat.set(4, 4);
 
+  // Carved Ivory-Grey Granite Slab Texture (#d6d3cb) with subtle concentric Bagua rings
+  const granC = document.createElement('canvas');
+  granC.width = 512;
+  granC.height = 512;
+  const gctx = granC.getContext('2d')!;
+  gctx.fillStyle = '#d6d3cb';
+  gctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 900; i++) {
+    const gx = (i * 211 + 17) % 512;
+    const gy = (i * 389 + 43) % 512;
+    gctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(120,115,105,0.12)';
+    gctx.fillRect(gx, gy, 5, 5);
+  }
+  gctx.strokeStyle = 'rgba(130, 126, 118, 0.38)';
+  gctx.lineWidth = 2.5;
+  for (const r of [90, 145, 195, 240]) {
+    gctx.beginPath();
+    gctx.arc(256, 256, r, 0, Math.PI * 2);
+    gctx.stroke();
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    gctx.beginPath();
+    gctx.moveTo(256 + Math.cos(a) * 90, 256 + Math.sin(a) * 90);
+    gctx.lineTo(256 + Math.cos(a) * 245, 256 + Math.sin(a) * 245);
+    gctx.stroke();
+  }
+  const graniteTex = new THREE.CanvasTexture(granC);
+  graniteTex.colorSpace = THREE.SRGBColorSpace;
+
   const arenaStoneMat = new THREE.MeshStandardMaterial({
-    map: arenaDiff,
-    bumpMap: arenaBump,
-    bumpScale: 3.2,
-    roughnessMap: arenaRough,
-    color: 0xd8d0c0,
-    roughness: 0.78,
-    metalness: 0.1,
+    map: graniteTex,
+    color: 0xd6d3cb,
+    roughness: 0.84,
+    metalness: 0.06,
   });
   const stepMat = new THREE.MeshStandardMaterial({
-    map: stoneTex,
-    bumpMap: arenaBump,
-    bumpScale: 2.0,
-    color: 0xa89f91,
-    roughness: 0.85,
+    color: 0xbcb8ae,
+    roughness: 0.88,
+    metalness: 0.04,
   });
   const jadeWaterMat = new THREE.MeshStandardMaterial({
-    color: 0x06b6d4,
+    color: 0x2dd4bf,
     normalMap: waterNorm,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissive: 0x0e7490,
-    emissiveIntensity: 0.35,
-    roughness: 0.12,
-    metalness: 0.45,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    emissive: 0x0d9488,
+    emissiveIntensity: 0.25,
+    roughness: 0.14,
+    metalness: 0.35,
   });
 
   // Tier 1: Outer Stepped Base (radius 1380)
